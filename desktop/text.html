@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Face Orbit · Text search</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#0e0e10;color:#f4f1ec;font:14px/1.5 "Segoe UI","Nirmala UI",system-ui,sans-serif;padding:24px;display:flex;flex-direction:column;gap:16px;min-height:100vh}
+a{color:#ffb454;text-decoration:none}p{color:#a6a099}h1{font-size:22px}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+input{flex:1;min-width:240px;background:#222226;border:1px solid rgba(255,245,230,.1);color:inherit;border-radius:12px;padding:13px 15px;font:15px "Segoe UI","Nirmala UI",sans-serif}
+button{font:600 14px "Segoe UI",sans-serif;background:rgba(255,255,255,.07);color:inherit;border:1px solid rgba(255,245,230,.1);border-radius:12px;padding:11px 18px;cursor:pointer}
+button.primary{background:#ffb454;color:#241503;border-color:#ffb454}button:disabled{opacity:.4;cursor:default}
+.bar{height:6px;background:#222226;border-radius:4px;overflow:hidden}.bar i{display:block;height:100%;width:0;background:#ffb454}
+#grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:12px}
+figure{background:#18181b;border-radius:14px;overflow:hidden;display:flex;flex-direction:column}
+figure img{width:100%;height:230px;object-fit:contain;background:#000;cursor:zoom-in}
+figcaption{padding:9px 11px;display:flex;flex-direction:column;gap:6px}
+figcaption span{color:#a6a099;font-size:12px;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;user-select:text}
+figcaption button{padding:5px 10px;font-size:12px}
+dialog{margin:auto;max-width:96vw;max-height:96vh;background:#000;border:0;border-radius:12px}dialog::backdrop{background:rgba(0,0,0,.8)}
+dialog img{display:block;max-width:94vw;max-height:92vh}
+#err{color:#ff8a80}
+</style></head><body>
+<div class="row"><a id="back">← Back</a><h1>Search the words inside screenshots</h1></div>
+<p>Pick your screenshots or documents folder once. Hindi and English are read on this computer; nothing is uploaded.</p>
+<div class="row"><button class="primary" id="pick">Choose folder</button><button id="stop" disabled>Stop</button><p id="status" aria-live="polite">No folder chosen</p></div>
+<div class="bar"><i id="fill"></i></div>
+<div class="row"><input id="q" type="search" placeholder="Type words: fees receipt, password, रसीद ..." aria-label="Search words" autofocus><p id="count"></p></div>
+<p id="err" role="alert"></p>
+<div id="grid"></div>
+<dialog id="view"><img id="big" alt=""></dialog>
+<script>
+const T="__TOKEN__", $=id=>document.getElementById(id), u=p=>p+(p.includes('?')?'&':'?')+'t='+T;
+const api=(p,body)=>fetch(u(p),body===undefined?{}:{method:'POST',body:JSON.stringify(body)}).then(r=>r.json());
+$('back').href=u('/');
+let timer, shown='', seq=0;
+async function refresh(){
+  clearTimeout(timer);
+  const r=await api('/api/text'), s=r.state, working=s.phase==='listing'||s.phase==='reading';
+  $('status').textContent=s.phase==='idle'?'No folder chosen':s.phase==='listing'?'Looking for pictures...':
+    s.phase==='reading'?`Reading ${s.done} / ${s.total} (you can already search)`:s.message+(r.folder?' · '+r.folder:'');
+  $('fill').style.width=s.total?100*s.done/s.total+'%':'0';
+  $('pick').disabled=working; $('stop').disabled=!working;
+  await search();
+  if(working) timer=setTimeout(refresh,1500);
+}
+async function search(){
+  const q=$('q').value.trim(), mine=++seq;
+  const r=q?await api('/api/text?q='+encodeURIComponent(q)):{total:0,hits:[]};
+  if(mine!==seq) return;
+  const hits=r.hits||[], sig=q+'|'+hits.map(h=>h.i).join();
+  $('count').textContent=q?r.total+' found':'';
+  if(sig===shown) return; shown=sig;
+  const box=$('grid'); box.textContent='';
+  for(const h of hits){
+    const f=document.createElement('figure'), im=new Image(), c=document.createElement('figcaption');
+    im.src=u('/tthumb/'+h.i); im.loading='lazy'; im.alt=h.name; im.onclick=()=>{$('big').src=u('/tfull/'+h.i); $('view').showModal()};
+    const name=document.createElement('b'), t=document.createElement('span'), row=document.createElement('div'); row.className='row';
+    name.textContent=h.name; t.textContent=h.text;
+    for(const [label,what] of [['Show in folder','reveal'],['Copy','copy']]){
+      const b=document.createElement('button'); b.textContent=label;
+      b.onclick=async()=>{const a=await api('/api/text/'+what,{i:h.i}); $('err').textContent=a.error||''; if(!a.error&&what==='copy') b.textContent='Copied'}; row.append(b)}
+    c.append(name,t,row); f.append(im,c); box.append(f);
+  }
+}
+let typing; $('q').oninput=()=>{clearTimeout(typing); typing=setTimeout(search,200)};
+$('pick').onclick=async()=>{$('err').textContent=''; $('pick').disabled=true; const r=await api('/api/text/pick',{}); $('err').textContent=r.error||''; shown=''; refresh()};
+$('stop').onclick=async()=>{await api('/api/text/stop',{}); refresh()};
+$('view').onclick=()=>$('view').close();
+refresh();
+</script></body></html>

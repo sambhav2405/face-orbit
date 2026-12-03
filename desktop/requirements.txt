@@ -7,4 +7,7 @@ ai-edge-litert
 pillow
 cryptography
 segno
+rapidocr==3.9.1
+pyclipper
+shapely
 pyinstaller

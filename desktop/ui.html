@@ -123,6 +123,7 @@ button.wa{background:#25a862;color:#04210f}
     <input id="strict" type="range" min="0.30" max="0.55" step="0.01" value="0.40"><span class="num" id="strictVal">0.40</span></label>
   <button id="choose">Choose folder</button>
   <button id="drive" class="primary">Drive link</button>
+  <button id="text" title="Search the words inside screenshots">Text search</button>
   <button id="cloud">Cloud groups</button>
   <button id="everyone" disabled title="One folder for each person">Folders for everyone</button>
   <button id="wifi" disabled>Wi-Fi share</button>
@@ -493,6 +494,7 @@ document.querySelectorAll('[data-pic]').forEach(b=>b.onclick=async()=>{
 $('dstop').onclick=async()=>{await api('/api/share',{action:'stop'}); $('dlg').close(); toast('Sharing stopped')};
 setInterval(()=>{$('wifi').disabled=!(S.phase==='done'||S.phase==='stopped'); $('everyone').disabled=$('wifi').disabled},500);
 $('drive').onclick=()=>location.href=url('/drive');
+$('text').onclick=()=>location.href=url('/text');
 $('everyone').onclick=async e=>{e.target.disabled=true; toast('Copying photos into folders...'); const r=await api('/api/everyone',{}); toast(r.folder?'Folders made for '+r.people+' people':'No people to export yet')};
 </script>
 <dialog id="selfdlg" aria-label="Take a selfie">

@@ -46,6 +46,7 @@ import extras
 import looks
 import cloud
 import drivefind
+import textsearch
 import base64
 
 EXTS = (".jpg", ".jpeg", ".png", ".webp", ".bmp", ".jfif")
@@ -473,6 +474,7 @@ JOB = Job()
 SHARE = extras.Share(JOB)
 CLOUD = cloud.Cloud(JOB)
 DRIVE = drivefind.Finder(JOB, DATA)
+TEXT = textsearch.TextSearch(DATA, imread, JOB.log)
 LAST_SEEN = [time.time()]
 
 
@@ -516,6 +518,16 @@ class Handler(BaseHTTPRequestHandler):
             m = re.fullmatch(r"/dface/(\d+)", u.path)
             if m and int(m.group(1)) < len(DRIVE.people):
                 return self.send(200, DRIVE.people[int(m.group(1))]["crop"], "image/jpeg")
+            if u.path == "/text":
+                with open(os.path.join(APP, "text.html"), encoding="utf-8") as f:
+                    return self.send(200, f.read().replace("__TOKEN__", TOKEN).encode("utf-8"), "text/html; charset=utf-8")
+            if u.path == "/api/text":
+                query = q.get("q", [""])[0]
+                return self.send(200, TEXT.search(query) if query else TEXT.snapshot())
+            m = re.fullmatch(r"/t(thumb|full)/(\d+)", u.path)
+            if m and int(m.group(2)) < len(TEXT.files):
+                img = imread(TEXT.files[int(m.group(2))], 420 if m.group(1) == "thumb" else 2200)
+                return self.send(200, cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 88])[1].tobytes(), "image/jpeg")
             if u.path == "/api/state":
                 return self.send(200, JOB.snapshot(int(q.get("since", ["0"])[0]), int(q.get("v", ["-1"])[0])))
             m = re.fullmatch(r"/(thumb|full)/(\d+)", u.path)
@@ -684,6 +696,22 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send(200, {"people": JOB.find_me(base64.b64decode(body["image"]))})
                 except ValueError as e:
                     return self.send(200, {"error": str(e)})
+            if u.path.startswith("/api/text/"):
+                what = u.path.rsplit("/", 1)[1]
+                try:
+                    if what == "pick":
+                        folder = pick_folder()
+                        if folder:
+                            TEXT.start(folder)
+                    elif what == "stop":
+                        TEXT.stop_flag = True
+                    elif what in ("reveal", "copy"):
+                        i = int(body["i"])
+                        if 0 <= i < len(TEXT.files):
+                            system.reveal(TEXT.files[i]) if what == "reveal" else system.copy_files([TEXT.files[i]])
+                except (ValueError, RuntimeError) as e:
+                    return self.send(200, {"error": str(e)})
+                return self.send(200, {"ok": True})
             if u.path == "/api/merge":
                 return self.send(200, {"id": JOB.join_people(body["ids"])})
             if u.path == "/api/reveal":
@@ -707,7 +735,8 @@ def self_test():
     Image.new("RGB", (640, 480), (90, 90, 90)).save(p)
     from ai_edge_litert.interpreter import Interpreter
     Interpreter(model_path=os.path.join(APP, "models", "nima_aesthetic_fp16.tflite")).allocate_tensors()
-    assert os.path.exists(os.path.join(APP, "ui.html"))
+    assert os.path.exists(os.path.join(APP, "ui.html")) and os.path.exists(os.path.join(APP, "text.html"))
+    TEXT.read(np.full((200, 600, 3), 255, np.uint8))        # the text reader and its models start
     print("SELF TEST OK")
 
 

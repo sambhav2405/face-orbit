@@ -1,1 +1,2 @@
 NIMA models: https://huggingface.co/litert-community/NIMA-LiteRT (Apache-2.0), converted from idealo/image-quality-assessment.
+Text reader: PP-OCRv5 Devanagari mobile model by PaddleOCR (Apache-2.0), ONNX file from RapidOCR.
