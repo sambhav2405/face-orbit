@@ -29,7 +29,6 @@ button:disabled{opacity:.4;cursor:default}
 #preview{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:6px;margin-top:16px}
 #preview img{width:100%;height:130px;object-fit:cover;border-radius:10px;background:#222226}
 #err{color:#ff8a80}
-input[type=file]{display:none}
 @media(max-width:820px){body{grid-template-columns:1fr}aside{position:static;height:auto}}
 </style></head><body>
 <aside>
@@ -50,7 +49,7 @@ input[type=file]{display:none}
     <p id="status" aria-live="polite">Waiting for a link</p><p id="err" role="alert"></p>
   </section>
   <section id="pick" hidden>
-    <div class="row"><h2 style="flex:1">Who do you want?</h2><label class="btn">Find me from a photo<input type="file" id="selfie" accept="image/*"></label><button id="none">Clear</button></div>
+    <div class="row"><h2 style="flex:1">Who do you want?</h2><button class="primary" id="selfie">Find me (selfie)</button><button id="none">Clear</button></div>
     <div id="people"></div>
   </section>
   <section id="get" hidden>
@@ -70,6 +69,36 @@ input[type=file]{display:none}
     <div id="preview"></div>
   </section>
 </main>
+<dialog id="selfdlg" aria-label="Take a selfie">
+  <h2>Find my photos</h2>
+  <p id="selfmsg">Look at the camera, then press Take selfie. The picture is used only to match and is not saved.</p>
+  <video id="selfvid" autoplay muted playsinline></video>
+  <div class="selfrow"><button type="button" id="selfsnap" class="primary">Take selfie</button><label class="selffile">Use a photo file<input type="file" id="selffile" accept="image/*"></label><button type="button" id="selfx">Cancel</button></div>
+</dialog>
+<style>
+#selfdlg{margin:auto;width:min(520px,92vw);background:#18181b;color:#f4f1ec;border:1px solid rgba(255,245,230,.15);border-radius:18px;padding:22px}
+#selfdlg::backdrop{background:rgba(0,0,0,.7)}#selfdlg p{margin:8px 0 12px;color:#a6a099}
+#selfvid{display:block;width:100%;aspect-ratio:4/3;object-fit:cover;background:#000;border-radius:14px;transform:scaleX(-1)}
+.selfrow{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px;align-items:center}.selffile{cursor:pointer;color:#ffb454}.selffile input{display:none}
+</style>
+<script>
+/* Opens the webcam and resolves to a base64 picture, or null when cancelled. */
+function takeSelfie(){return new Promise(done=>{
+  const d=document.getElementById('selfdlg'), v=document.getElementById('selfvid'), snap=document.getElementById('selfsnap'), file=document.getElementById('selffile'), msg=document.getElementById('selfmsg');
+  let stream=null, over=false;
+  const finish=data=>{if(over)return; over=true; if(stream) stream.getTracks().forEach(t=>t.stop()); v.srcObject=null; if(d.open) d.close(); done(data)};
+  msg.textContent='Look at the camera, then press Take selfie. The picture is used only to match and is not saved.';
+  snap.disabled=true; file.value=''; d.showModal();
+  d.onclose=()=>finish(null); document.getElementById('selfx').onclick=()=>finish(null);
+  file.onchange=()=>{const f=file.files[0]; if(!f)return; const fr=new FileReader(); fr.onload=()=>finish(fr.result.split(',')[1]); fr.readAsDataURL(f)};
+  snap.onclick=()=>{const c=document.createElement('canvas'); c.width=v.videoWidth; c.height=v.videoHeight; c.getContext('2d').drawImage(v,0,0); finish(c.toDataURL('image/jpeg',.92).split(',')[1])};
+  v.onloadeddata=()=>snap.disabled=false;
+  const none=()=>msg.textContent='The camera could not be opened. Allow camera access, close other apps using it, or use a photo file.';
+  if(!navigator.mediaDevices){none();return}
+  navigator.mediaDevices.getUserMedia({video:{width:{ideal:1280},height:{ideal:960},facingMode:'user'},audio:false})
+    .then(s=>{if(over){s.getTracks().forEach(t=>t.stop());return} stream=s; v.srcObject=s}).catch(none);
+})}
+</script>
 <script>
 const T="__TOKEN__", $=id=>document.getElementById(id), u=p=>p+(p.includes('?')?'&':'?')+'t='+T;
 const api=(p,body)=>fetch(u(p),body===undefined?{}:{method:'POST',body:JSON.stringify(body)}).then(r=>r.json());
@@ -124,9 +153,8 @@ $('link').onkeydown=e=>{if(e.key==='Enter')$('go').click()};
 $('stop').onclick=async()=>{await api('/api/drive/stop',{}); refresh()};
 $('none').onclick=()=>{chosen.clear(); paint()};
 document.querySelectorAll('.seg button').forEach(b=>b.onclick=()=>{mode=b.dataset.m; document.querySelectorAll('.seg button').forEach(x=>x.setAttribute('aria-checked',x===b)); paint()});
-$('selfie').onchange=async e=>{const f=e.target.files[0]; if(!f) return; err('');
-  const data=await new Promise(ok=>{const fr=new FileReader(); fr.onload=()=>ok(fr.result.split(',')[1]); fr.readAsDataURL(f)});
-  const r=await api('/api/drive/selfie',{image:data}); e.target.value='';
+$('selfie').onclick=async()=>{err(''); const data=await takeSelfie(); if(!data) return;
+  const r=await api('/api/drive/selfie',{image:data});
   if(r.error){err(r.error); return} if(!r.people.length){err('Nobody in this folder matches that photo'); return} chosen=new Set(r.people); paint()};
 $('save').onclick=async()=>{err(''); const r=await api('/api/drive/save',{people:[...chosen],mode,arrange:$('arrange').value}); err(r.error); refresh()};
 refresh();

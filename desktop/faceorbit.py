@@ -435,6 +435,21 @@ class Job:
         self.log(f"Copied {len(paths)} photos, ready to paste")
         return len(paths)
 
+    def find_me(self, data):
+        """The sorted people whose face matches the largest face in a selfie."""
+        img = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
+        if img is None:
+            raise ValueError("This picture could not be opened")
+        scale = 1280 / max(img.shape[:2])
+        if scale < 1:
+            img = cv2.resize(img, None, fx=scale, fy=scale)
+        faces = self.load_engine().get(img)
+        if not faces:
+            raise ValueError("No face found. Face the camera in good light and try again.")
+        me = max(faces, key=lambda f: f.bbox[2] - f.bbox[0]).normed_embedding
+        with self.lock:
+            return [i for i, c in self.clusters.items() if float(me @ c.centroid) >= 0.45]
+
     def join_people(self, ids):
         with self.lock:
             cs = [self.clusters[i] for i in map(int, ids) if i in self.clusters]
@@ -664,6 +679,11 @@ class Handler(BaseHTTPRequestHandler):
                 except ValueError as e:
                     return self.send(200, {"error": str(e)})
                 return self.send(200, {"ok": True})
+            if u.path == "/api/selfie":
+                try:
+                    return self.send(200, {"people": JOB.find_me(base64.b64decode(body["image"]))})
+                except ValueError as e:
+                    return self.send(200, {"error": str(e)})
             if u.path == "/api/merge":
                 return self.send(200, {"id": JOB.join_people(body["ids"])})
             if u.path == "/api/reveal":

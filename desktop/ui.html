@@ -126,6 +126,7 @@ button.wa{background:#25a862;color:#04210f}
   <button id="cloud">Cloud groups</button>
   <button id="everyone" disabled title="One folder for each person">Folders for everyone</button>
   <button id="wifi" disabled>Wi-Fi share</button>
+  <button id="me" disabled title="Take a selfie and see your own photos">Find me</button>
   <button id="find" disabled>Filter and share</button>
   <button id="start" class="primary" disabled>Sort photos</button>
 </header>
@@ -358,6 +359,10 @@ const outName=()=>($('pname').value||'Photos')+(special||mode==='any'?'':' - '+m
 function show(k){viewAt=(k+viewList.length)%viewList.length; $('big').src=url('/full/'+viewList[viewAt]); $('view').classList.add('open')}
 $('close').onclick=()=>{$('side').classList.remove('open'); openDeck=null};
 $('find').onclick=()=>openSide(null);
+$('me').onclick=async()=>{const data=await takeSelfie(); if(!data) return;
+  const r=await api('/api/selfie',{image:data}); if(r.error){toast(r.error); return}
+  const ids=r.people.filter(id=>S.people.some(p=>p.id===id)); if(!ids.length){toast('Your face was not found among the sorted people'); return}
+  openSide(null); chosen=new Set(ids); renderSide()};
 document.querySelectorAll('#modes button').forEach(b=>b.onclick=()=>{special=null; mode=b.dataset.m; picked.clear(); renderSide()});
 $('selAll').onclick=()=>{picked=picked.size===shown.length?new Set():new Set(shown); marks()};
 $('merge').onclick=async()=>{if(!confirm('Merge the chosen people into one? Sorting again undoes this.'))return; const r=await api('/api/merge',{ids:[...chosen]}); if(r.id){chosen=new Set([r.id]); toast('Merged into one person')}};
@@ -392,7 +397,7 @@ function paint(){
   $('empty').style.display=S.total?'none':'flex';
   if(S.folder&&!S.total&&S.phase==='idle') $('empty').querySelector('p').textContent='No photos found in that folder. Choose a folder with JPG or PNG files.';
   $('start').disabled=!S.total||S.phase==='listing'; $('start').textContent=running()?'Stop':(S.phase==='done'||S.phase==='stopped')?'Sort again':'Sort photos';
-  $('choose').disabled=running(); $('strict').disabled=running(); $('find').disabled=!S.done||running();
+  $('choose').disabled=running(); $('strict').disabled=running(); $('find').disabled=!S.done||running(); $('me').disabled=$('find').disabled;
   const at={listing:0,idle:S.total?1:0,loading:1,reading:2,grouping:3,done:4,stopped:4,error:-1}[S.phase];
   document.querySelectorAll('.stages li').forEach((li,n)=>{li.className=n<at?'ok':(n===at&&running()||n===0&&S.phase==='listing')?'on':''});
   $('fill').style.transform=`scaleX(${S.total?S.done/S.total:0})`;
@@ -490,6 +495,36 @@ setInterval(()=>{$('wifi').disabled=!(S.phase==='done'||S.phase==='stopped'); $(
 $('drive').onclick=()=>location.href=url('/drive');
 $('everyone').onclick=async e=>{e.target.disabled=true; toast('Copying photos into folders...'); const r=await api('/api/everyone',{}); toast(r.folder?'Folders made for '+r.people+' people':'No people to export yet')};
 </script>
+<dialog id="selfdlg" aria-label="Take a selfie">
+  <h2>Find my photos</h2>
+  <p id="selfmsg">Look at the camera, then press Take selfie. The picture is used only to match and is not saved.</p>
+  <video id="selfvid" autoplay muted playsinline></video>
+  <div class="selfrow"><button type="button" id="selfsnap" class="primary">Take selfie</button><label class="selffile">Use a photo file<input type="file" id="selffile" accept="image/*"></label><button type="button" id="selfx">Cancel</button></div>
+</dialog>
+<style>
+#selfdlg{margin:auto;width:min(520px,92vw);background:#18181b;color:#f4f1ec;border:1px solid rgba(255,245,230,.15);border-radius:18px;padding:22px}
+#selfdlg::backdrop{background:rgba(0,0,0,.7)}#selfdlg p{margin:8px 0 12px;color:#a6a099}
+#selfvid{display:block;width:100%;aspect-ratio:4/3;object-fit:cover;background:#000;border-radius:14px;transform:scaleX(-1)}
+.selfrow{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px;align-items:center}.selffile{cursor:pointer;color:#ffb454}.selffile input{display:none}
+</style>
+<script>
+/* Opens the webcam and resolves to a base64 picture, or null when cancelled. */
+function takeSelfie(){return new Promise(done=>{
+  const d=document.getElementById('selfdlg'), v=document.getElementById('selfvid'), snap=document.getElementById('selfsnap'), file=document.getElementById('selffile'), msg=document.getElementById('selfmsg');
+  let stream=null, over=false;
+  const finish=data=>{if(over)return; over=true; if(stream) stream.getTracks().forEach(t=>t.stop()); v.srcObject=null; if(d.open) d.close(); done(data)};
+  msg.textContent='Look at the camera, then press Take selfie. The picture is used only to match and is not saved.';
+  snap.disabled=true; file.value=''; d.showModal();
+  d.onclose=()=>finish(null); document.getElementById('selfx').onclick=()=>finish(null);
+  file.onchange=()=>{const f=file.files[0]; if(!f)return; const fr=new FileReader(); fr.onload=()=>finish(fr.result.split(',')[1]); fr.readAsDataURL(f)};
+  snap.onclick=()=>{const c=document.createElement('canvas'); c.width=v.videoWidth; c.height=v.videoHeight; c.getContext('2d').drawImage(v,0,0); finish(c.toDataURL('image/jpeg',.92).split(',')[1])};
+  v.onloadeddata=()=>snap.disabled=false;
+  const none=()=>msg.textContent='The camera could not be opened. Allow camera access, close other apps using it, or use a photo file.';
+  if(!navigator.mediaDevices){none();return}
+  navigator.mediaDevices.getUserMedia({video:{width:{ideal:1280},height:{ideal:960},facingMode:'user'},audio:false})
+    .then(s=>{if(over){s.getTracks().forEach(t=>t.stop());return} stream=s; v.srcObject=s}).catch(none);
+})}
+</script>
 <dialog id="cdlg" aria-label="Cloud groups">
   <h2>Cloud groups</h2>
   <form id="clogin">
@@ -515,6 +550,8 @@ $('everyone').onclick=async e=>{e.target.disabled=true; toast('Copying photos in
 #cdlg h2{margin-bottom:8px}#cdlg input:not([type=radio]),#cdlg select{display:block;width:100%;margin:8px 0;padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:#2b2b2d;color:var(--ink);font:14px 'Segoe UI';user-select:text}
 #cdlg label{display:flex;gap:8px;align-items:center;margin:6px 0;text-align:left}#cdlg .bar{margin-top:14px}#cdlg p{color:var(--mute);margin:8px 0}#cerr{color:#ff8a80!important}
 header{overflow:hidden}header button{white-space:nowrap}
+@media (max-width:1560px){header{gap:10px;padding:0 14px}header button{padding-left:11px;padding-right:11px}label.strict input{width:80px}#folder{min-width:0}}
+@media (max-width:1360px){label.strict{display:none}header h1{display:none}}
 </style>
 <script>
 let cloudTimer, cloudState={groups:[],work:{}};
