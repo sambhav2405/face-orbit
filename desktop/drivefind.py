@@ -72,6 +72,7 @@ class Finder:
 
     def clear(self):
         self.title, self.files, self.faces, self.people = "", [], {}, []
+        self.recent = []                 # ids of the previews read last, for the globe on screen
         self.state = {"phase": "idle", "done": 0, "total": 0, "message": "", "folders": 0, "failed": 0}
 
     def busy(self):
@@ -79,7 +80,7 @@ class Finder:
 
     def snapshot(self):
         with self.lock:
-            return {"title": self.title, "state": dict(self.state), "photos": len(self.files),
+            return {"title": self.title, "state": dict(self.state), "photos": len(self.files), "recent": list(self.recent),
                     "people": [{"n": n, "count": len(p["photos"])} for n, p in enumerate(self.people)]}
 
     # ------------------------------------------------------------ reading
@@ -161,6 +162,8 @@ class Finder:
                                              if f.det_score >= 0.6 and (f.bbox[2] - f.bbox[0]) >= 0.025 * img.shape[1]]
                     elif not ok:
                         self.state["failed"] += 1
+                    if img is not None:
+                        self.recent = (self.recent + [item["id"]])[-48:]
                     self.state["done"] += 1
                 if start % 320 == 0:
                     self._save(cache_file, cache)

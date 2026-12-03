@@ -159,9 +159,28 @@ class Job:
     def _load_engine(self):
         if self.engine is None:
             from insightface.app import FaceAnalysis
-            app = FaceAnalysis(name="buffalo_s", root=DATA,                 # downloaded from InsightFace on first use providers=["CPUExecutionProvider"],
-                               allowed_modules=["detection", "recognition"])
-            app.prepare(ctx_id=-1, det_size=(640, 640))
+            import onnxruntime as ort
+
+            def build(providers):
+                app = FaceAnalysis(name="buffalo_s", root=DATA, providers=providers,
+                                   allowed_modules=["detection", "recognition"])
+                app.prepare(ctx_id=0 if providers[0] != "CPUExecutionProvider" else -1, det_size=(640, 640))
+                app.get(np.zeros((480, 640, 3), np.uint8))
+                return app
+
+            app = None
+            if "CUDAExecutionProvider" in ort.get_available_providers():       # NVIDIA graphics card
+                try:
+                    ort.preload_dlls()
+                    app = build(["CUDAExecutionProvider", "CPUExecutionProvider"])
+                    if app.models["recognition"].session.get_providers()[0] != "CUDAExecutionProvider":
+                        app = None
+                except Exception:
+                    app = None
+            self.device = "graphics card (GPU)" if app else "processor (CPU)"
+            if app is None:
+                app = build(["CPUExecutionProvider"])
+            self.log("Face recognition runs on the " + self.device)
             self.engine = app
         return self.engine
 
@@ -203,11 +222,11 @@ class Job:
                 except Exception:
                     return path, None, None
 
-            with ThreadPoolExecutor(max_workers=3) as pool:
-                for start in range(0, len(self.files), 6):
+            with ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 4)) as pool:
+                for start in range(0, len(self.files), 16):
                     if self.stop_flag:
                         break
-                    for path, key, img in pool.map(prep, self.files[start:start + 6]):
+                    for path, key, img in pool.map(prep, self.files[start:start + 16]):
                         if self.stop_flag:
                             break
                         faces = cache.get(key)

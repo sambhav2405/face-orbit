@@ -18,8 +18,7 @@ select{flex:0}
 button,label.btn{font:600 14px "Segoe UI",sans-serif;background:rgba(255,255,255,.07);color:var(--ink);border:1px solid var(--line);border-radius:12px;padding:11px 18px;cursor:pointer}
 button.primary{background:var(--amber);color:#241503;border-color:var(--amber)}
 button:disabled{opacity:.4;cursor:default}
-.bar{height:8px;background:rgba(255,255,255,.08);border-radius:8px;overflow:hidden;margin:14px 0 8px}
-.bar i{display:block;height:100%;background:var(--amber);width:0;transition:width .3s}
+#globe{display:block;width:100%;height:340px;margin:10px 0}
 #people{display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:12px;margin-top:16px;max-height:340px;overflow:auto}
 .person{background:none;border:2px solid transparent;border-radius:16px;padding:8px}
 .person img{width:100%;aspect-ratio:1;border-radius:50%;object-fit:cover;display:block}
@@ -47,7 +46,7 @@ input[type=file]{display:none}
       <input type="url" id="link" placeholder="https://drive.google.com/drive/folders/..." aria-label="Drive folder link">
       <button class="primary" id="go">Find people</button><button id="stop" disabled>Stop</button>
     </div>
-    <div class="bar"><i id="fill"></i></div>
+    <canvas id="globe" aria-hidden="true" hidden></canvas>
     <p id="status" aria-live="polite">Waiting for a link</p><p id="err" role="alert"></p>
   </section>
   <section id="pick" hidden>
@@ -79,7 +78,7 @@ $('back').href=u('/');
 const err=m=>$('err').textContent=m||'';
 async function refresh(){
   const r=await api('/api/drive'); const s=r.state, working=['listing','reading','saving'].includes(s.phase);
-  $('fill').style.width=s.total?(100*s.done/s.total)+'%':'0';
+  globe(r.recent||[], working);
   $('status').textContent=s.phase==='idle'?'Waiting for a link':s.phase==='listing'?`Looking through folders: ${s.folders} folders, ${s.total} photos`:
     s.phase==='reading'?`Finding faces: ${s.done} / ${s.total} (${r.title})`+(s.failed?`, ${s.failed} not readable`:''):
     s.phase==='saving'?`Saving ${s.done} / ${s.total}`:s.message;
@@ -92,6 +91,24 @@ async function refresh(){
   const has=r.people.length>0; $('pick').hidden=!has; $('get').hidden=!has;
   $('s2').className=has?'on':''; $('s3').className=chosen.size?'on':'';
   clearTimeout(timer); if(working) timer=setTimeout(refresh,800);
+}
+const tiles=new Map(); let spin=0, spinning=false;
+function globe(ids, on){
+  const cv=$('globe'); if(!on && !ids.length){cv.hidden=true; return}
+  cv.hidden=false;
+  ids.forEach(id=>{if(!tiles.has(id)){const im=new Image(); im.referrerPolicy='no-referrer'; im.src='https://drive.google.com/thumbnail?id='+encodeURIComponent(id)+'&sz=w200'; tiles.set(id,im); if(tiles.size>60) tiles.delete(tiles.keys().next().value)}});
+  if(spinning) return; spinning=true;
+  const calm=matchMedia('(prefers-reduced-motion: reduce)').matches;
+  (function draw(){
+    if(cv.hidden){spinning=false; return}
+    const d=Math.min(devicePixelRatio||1,2), W=cv.clientWidth, H=cv.clientHeight; cv.width=W*d; cv.height=H*d;
+    const g=cv.getContext('2d'); g.scale(d,d);
+    const list=[...tiles.values()].filter(i=>i.complete&&i.naturalWidth), n=list.length, R=Math.min(W,H*1.5)*.34;
+    const pts=list.map((im,k)=>{const y=1-(k+.5)*2/n, r=Math.sqrt(1-y*y), a=k*2.399963+spin, x=Math.cos(a)*r, z=Math.sin(a)*r, s=3/(3-z); return {im,x:W/2+x*R*s,y:H/2+y*H*.36*s,z,s}}).sort((a,b)=>a.z-b.z);
+    for(const p of pts){const w=52*p.s, side=Math.min(p.im.naturalWidth,p.im.naturalHeight); g.globalAlpha=.25+.75*(p.z+1)/2; g.save(); g.beginPath(); g.roundRect(p.x-w/2,p.y-w/2,w,w,10); g.clip();
+      g.drawImage(p.im,(p.im.naturalWidth-side)/2,(p.im.naturalHeight-side)/2,side,side,p.x-w/2,p.y-w/2,w,w); g.restore()}
+    if(!calm) spin+=.006; setTimeout(()=>requestAnimationFrame(draw), calm?500:0);
+  })();
 }
 async function paint(){
   document.querySelectorAll('.person').forEach(b=>b.setAttribute('aria-pressed',chosen.has(+b.dataset.n)));

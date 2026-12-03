@@ -49,6 +49,14 @@
 <tr><td>Running on device</td><td>ONNX Runtime and LiteRT; Kotlin and Jetpack Compose on Android, Python on desktop</td></tr>
 <tr><td>Group server</td><td>Cloudflare Workers, D1 and KV</td></tr></table></div></section>
 
+<section id="tests" class="reveal"><h2>How we chose the face model</h2><p class="lead">Several models compared on the public LFW pairs and on one private set of 300 photos. A small, informal test: read it as a guide, not a benchmark.</p><div class="scroll"><table>
+<tr><th>Model</th><th>LFW accuracy</th><th>Own photos*</th><th>Time per face (CPU)</th><th>Size</th></tr>
+<tr><td><b>InsightFace buffalo_s (used)</b></td><td>99.53%</td><td>98.7%</td><td>6 ms</td><td>14 MB</td></tr>
+<tr><td>AdaFace-101</td><td>99.82%</td><td>100%</td><td>89 ms</td><td>261 MB</td></tr>
+<tr><td>AdaFace-18</td><td>99.60%</td><td>98.2%</td><td>22 ms</td><td>96 MB</td></tr>
+<tr><td>GhostFaceNet</td><td>99.78%</td><td>96.1%</td><td>14 ms</td><td>17 MB</td></tr>
+<tr><td>AuraFace</td><td>99.36%</td><td>94.8%</td><td>90 ms</td><td>261 MB</td></tr>
+</table></div><p class="note" style="margin-top:12px">*Same-person pairs found at a 0.1% wrong-match limit; who is who was decided by a larger InsightFace model, which may favour that family.</p></section>
 <section id="privacy" class="reveal"><h2>Privacy and security</h2><p class="lead">What is protected, and what is honestly not.</p><div class="scroll"><table>
 <tr><th>Protection</th><th>How</th></tr>
 <tr><td>Sorting stays local</td><td>Faces are read on your device. Nothing is sent for sorting.</td></tr>
