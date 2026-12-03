@@ -1,0 +1,9 @@
+numpy
+opencv-python-headless
+onnxruntime
+insightface==2.1
+ai-edge-litert
+pillow
+cryptography
+segno
+pyinstaller

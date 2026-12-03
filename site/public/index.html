@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Face Orbit: your photos, sorted by who is in them</title><meta name="description" content="Sort photos by person on your own phone or computer, and share event photos so everyone gets their own.">
+<meta property="og:title" content="Face Orbit: your photos, sorted by who is in them"><meta property="og:description" content="Sort photos by person on your own phone or computer, and share event photos so everyone gets their own.">
+<link rel="icon" href="/icon.png"><link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,600;1,9..144,600&family=Manrope:wght@400;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/style.css"></head><body>
+<nav><div class="wrap"><a class="logo" href="/"><svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="11" fill="#ffb454"/><ellipse cx="32" cy="32" rx="29" ry="12" fill="none" stroke="#ffe2b8" stroke-width="4" transform="rotate(-24 32 32)"/><circle cx="56" cy="19" r="6" fill="#f3f1ee"/></svg> Face Orbit</a>
+<a class="l" href="/#features">Features</a><a class="l" href="/#groups">Groups</a><a class="l" href="/#privacy">Privacy</a><a class="l" href="/#about">About</a>
+<a class="btn main small" href="/#download">Download</a></div></nav>
+<header class="hero"><canvas id="orbit" aria-label="A turning globe of illustrated portraits. Drag to spin it."></canvas>
+<div class="wrap"><span class="pill">Android · Windows · macOS · Free</span>
+<h1>Every photo finds <em>its people</em></h1>
+<p>Face Orbit sorts thousands of photos by who is in them, right on your own device. Take a selfie to pull out yours, or open a group so every guest gets their own.</p>
+<div class="row"><a class="btn main" href="#download">Download free</a><a class="btn" href="#how">See how it works</a></div></div></header>
+
+<main class="wrap">
+<section id="features" class="reveal"><h2>On your phone</h2><p class="lead">Sorting happens on the device. Your gallery is never copied, changed or uploaded to do it.</p><div class="grid">
+<article class="card"><div class="ic">◎</div><h3>People albums</h3><p>Everyone is found automatically. Rename, join duplicates, move wrong photos or split a mixed album.</p></article>
+<article class="card"><div class="ic">☺</div><h3>Find me by selfie</h3><p>A quick selfie pulls your photos out of the whole gallery.</p></article>
+<article class="card"><div class="ic">★</div><h3>Best shots</h3><p>Suggestions for profile picture, Status and posts, plus a closer second look at the winners.</p></article>
+<article class="card"><div class="ic">✂</div><h3>Clean up</h3><p>Similar bursts, blurry shots, closed eyes, screenshots and documents, gathered for review.</p></article>
+<article class="card"><div class="ic">▦</div><h3>Collage and PDF</h3><p>Make a collage or a PDF album and send it to WhatsApp or Drive.</p></article>
+<article class="card"><div class="ic">⛔</div><h3>Your files stay yours</h3><p>Deleting always goes through Android's own confirmation, into the 30-day bin.</p></article>
+</div></section>
+
+<section id="desktop" class="reveal"><h2>On your computer</h2><p class="lead">The heavy jobs a phone finds tiring: camera cards, wedding folders, thousands of originals.</p><div class="grid">
+<article class="card"><div class="ic">⟳</div><h3>3D orbit sorting</h3><p>Watch photos circle and arrange themselves into a deck for each person.</p></article>
+<article class="card"><div class="ic">⇪</div><h3>Bulk group upload</h3><p>Log in with your phone account and send a whole folder to a group.</p></article>
+<article class="card"><div class="ic">🗀</div><h3>Folders for everyone</h3><p>One click makes a folder of copies for every person.</p></article>
+<article class="card"><div class="ic">⌂</div><h3>Wi-Fi share</h3><p>Guests on the same Wi-Fi scan a code, take a selfie and get only their photos.</p></article>
+<article class="card"><div class="ic">▶</div><h3>Albums and reels</h3><p>PDF albums, 9:16 and 4:5 crops, and slideshow reels (reels need the free ffmpeg tool).</p></article>
+<article class="card"><div class="ic">⌕</div><h3>Search</h3><p>Find by name, single, together, group or best, in English or Hindi.</p></article>
+</div></section>
+
+<section id="groups" class="reveal"><h2>Groups: share once, everyone gets their own</h2><p class="lead">For weddings, trips and functions. After uploading, your phone can be switched off.</p>
+<ol class="steps">
+<li><b>Create a group</b>Make a free account (a user name and password, no email) and add photos from phone or computer.</li>
+<li><b>Send the invite</b>A link or QR code. It also carries the key that unlocks the photos.</li>
+<li><b>Guests take a live selfie</b>Blink and turn your head. The admin checks the face and approves.</li>
+<li><b>Get your photos</b>Each member sees the photos they are in, and can save them all with one tap.</li></ol></section>
+
+<section id="how" class="reveal"><h2>Under the hood</h2><p class="lead">Open, well-known building blocks.</p><div class="scroll"><table>
+<tr><th>Job</th><th>What does it</th></tr>
+<tr><td>Finding faces</td><td>SCRFD (det_500m) from InsightFace buffalo_s</td></tr>
+<tr><td>Recognising a person</td><td>ArcFace MobileFaceNet (w600k_mbf), 512 numbers per face</td></tr>
+<tr><td>Judging photo quality</td><td>NIMA aesthetic and technical models, plus eyes and smile from Google ML Kit</td></tr>
+<tr><td>Running on device</td><td>ONNX Runtime and LiteRT; Kotlin and Jetpack Compose on Android, Python on desktop</td></tr>
+<tr><td>Group server</td><td>Cloudflare Workers, D1 and KV</td></tr></table></div></section>
+
+<section id="privacy" class="reveal"><h2>Privacy and security</h2><p class="lead">What is protected, and what is honestly not.</p><div class="scroll"><table>
+<tr><th>Protection</th><th>How</th></tr>
+<tr><td>Sorting stays local</td><td>Faces are read on your device. Nothing is sent for sorting.</td></tr>
+<tr><td>Group photos are encrypted</td><td>AES-GCM on your device before upload. The key travels only in the invite.</td></tr>
+<tr><td>Face numbers are scrambled</td><td>Rotated with a secret from the group key, so they mean nothing outside the group. The server can still compare them inside it.</td></tr>
+<tr><td>Location removed</td><td>Photos are re-encoded without GPS and camera details.</td></tr>
+<tr><td>Admin control</td><td>Approve members, remove them, change the code, stop joins, turn off saving.</td></tr>
+<tr><td>Automatic deletion</td><td>Groups end after 7, 30 or 90 days.</td></tr>
+<tr><td>Limits to know</td><td>The live selfie can be cheated by a determined person, so keep approval on. Screenshots on another phone cannot be prevented. Recognition is not perfect, especially for children and old photos.</td></tr>
+</table></div><p class="note" style="margin-top:14px">Full text: <a href="/privacy">privacy policy</a> and <a href="/terms">terms of use</a>.</p></section>
+
+<section id="download" class="reveal"><h2>Download</h2><p class="lead">The latest version, straight from the project's releases.</p><div class="dl">
+<article class="card"><div class="ic">▮</div><h3>Android phone</h3><p>Android 10 or newer, 64-bit.</p><small>Open the file, then allow "Install unknown apps" for your browser when asked.</small><a class="btn main" href="https://github.com/sambhav2405/face-orbit/releases/latest/download/FaceOrbit.apk">Download APK</a></article>
+<article class="card"><div class="ic">⊞</div><h3>Windows laptop</h3><p>Windows 10 or 11, 64-bit. Nothing else to install.</p><small>The installer is not code-signed: if Windows warns, choose "More info", then "Run anyway". The first start downloads the face models, so be online once.</small><a class="btn main" href="https://github.com/sambhav2405/face-orbit/releases/latest/download/FaceOrbit-Setup.exe">Download for Windows</a></article>
+<article class="card"><div class="ic">⌘</div><h3>Mac</h3><p>Open the disk image and drag Face Orbit to Applications.</p><small>Not notarised by Apple: the first time, open System Settings, then Privacy &amp; Security, and press "Open Anyway". New and not yet tried on a real Mac.</small><a class="btn main" href="https://github.com/sambhav2405/face-orbit/releases/latest/download/FaceOrbit-mac-apple-silicon.dmg">Apple chip (M1 or newer)</a><a class="btn" href="https://github.com/sambhav2405/face-orbit/releases/latest/download/FaceOrbit-mac-intel.dmg">Intel Mac</a></article>
+</div><p class="note" style="margin-top:16px">All versions and older files: <a href="https://github.com/sambhav2405/face-orbit/releases">releases page</a>. Desktop source code: <a href="https://github.com/sambhav2405/face-orbit">GitHub</a>.</p></section>
+
+<section class="reveal"><h2>Questions</h2>
+<details><summary>Is it really free?</summary><p>Yes. No payment, no ads. The group server runs on a free plan, so space is limited and shared: three groups per account, 1,000 photos per group.</p></details>
+<details><summary>Do I need an account?</summary><p>Only to create groups, get them back on a new phone, or upload to them from a computer. Sorting and joining need none.</p></details>
+<details><summary>I forgot my password.</summary><p>It cannot be reset, because no email or phone number is collected and the password never leaves your device.</p></details>
+<details><summary>Can I use it for business?</summary><p>No. The face recognition models are released by InsightFace for non-commercial research use only.</p></details></section>
+
+<section id="about" class="reveal"><div class="about"><div class="mono">SJ</div><div><h2>Sambhav Jain</h2>
+<p class="lead" style="margin-bottom:16px">Creator of Face Orbit. The idea: after a function or a trip, nobody should have to scroll through thousands of photos to find the ones they are in, and nobody should have to give up their privacy for that.</p>
+<a class="btn small" href="https://github.com/sambhav2405">GitHub profile</a></div></div></section>
+</main><footer><div class="wrap"><p><a href="/privacy">Privacy policy</a><a href="/terms">Terms of use</a><a href="https://github.com/sambhav2405/face-orbit">Source code</a><a href="https://github.com/sambhav2405/face-orbit/issues">Contact and reports</a></p>
+<p>Face Orbit, made by Sambhav Jain. A personal, non-commercial project. Android, Windows and macOS are trademarks of their owners.</p></div></footer>
+<script src="/app.js"></script></body></html>

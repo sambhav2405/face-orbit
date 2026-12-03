@@ -1,0 +1,1 @@
+NIMA models: https://huggingface.co/litert-community/NIMA-LiteRT (Apache-2.0), converted from idealo/image-quality-assessment.
