@@ -14,6 +14,19 @@ DATA = system.data_dir()
 if sys.stdout is None or sys.executable.lower().endswith("pythonw.exe"):      # no console: send prints to a log file
     sys.stdout = sys.stderr = open(os.path.join(DATA, "app.log"), "a", encoding="utf-8", buffering=1)
 
+def _crash(kind, value, tb):
+    import traceback as t
+    t.print_exception(kind, value, tb)
+    os._exit(1)
+
+
+if "--self-test" in sys.argv:                     # the build must fail with a message, never sit on a dialog
+    sys.excepthook = _crash
+    try:
+        import numpy, cv2, onnxruntime, insightface.app, ai_edge_litert.interpreter, cryptography, PIL, segno  # noqa
+    except BaseException:
+        _crash(*sys.exc_info())
+
 import json, time, zipfile, secrets, threading, subprocess, shutil, hashlib, pickle, re, traceback
 from concurrent.futures import ThreadPoolExecutor
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
@@ -624,7 +637,12 @@ def self_test():
 
 def main():
     if "--self-test" in sys.argv:
-        return self_test()
+        try:
+            self_test()
+        except BaseException:
+            _crash(*sys.exc_info())
+        sys.stdout.flush()
+        os._exit(0)
     srv = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     url = f"http://127.0.0.1:{srv.server_address[1]}/?t={TOKEN}"
     threading.Thread(target=srv.serve_forever, daemon=True).start()

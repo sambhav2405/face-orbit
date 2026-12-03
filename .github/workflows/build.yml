@@ -38,10 +38,11 @@ jobs:
             --add-data "desktop/ui.html${SEP}." --add-data "desktop/models${SEP}models" \
             --collect-all insightface --collect-all ai_edge_litert --collect-all segno --hidden-import tkinter desktop/faceorbit.py
       - name: Check that the packaged app really starts
+        timeout-minutes: 8
         shell: bash
         run: |
           if [ "$RUNNER_OS" = "Windows" ]; then
-            ./dist/FaceOrbit/FaceOrbit.exe --self-test & wait $!; cat "$LOCALAPPDATA/FaceOrbit/app.log" || true
+            timeout 400 ./dist/FaceOrbit/FaceOrbit.exe --self-test || true; cat "$LOCALAPPDATA/FaceOrbit/app.log" || true
             grep -q "SELF TEST OK" "$LOCALAPPDATA/FaceOrbit/app.log"
           elif [ "$RUNNER_OS" = "Linux" ]; then
             ./dist/FaceOrbit/FaceOrbit --self-test | tee test.log || true
