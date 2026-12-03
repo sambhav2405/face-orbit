@@ -2,7 +2,8 @@
 Local only (127.0.0.1). Originals are never modified; files are copied only when you press Export."""
 import os, sys
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+if not getattr(sys, "frozen", False):             # in the packaged app this would make OpenCV import itself
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import system
 
 if "--pick-folder" in sys.argv:                       # helper process for the folder window

@@ -1,6 +1,7 @@
 numpy
 opencv-python-headless
 onnxruntime
+onnx==1.17.0
 insightface==2.1
 ai-edge-litert
 pillow
