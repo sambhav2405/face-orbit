@@ -26,7 +26,7 @@ jobs:
           pip install -r desktop/requirements.txt
           # only one OpenCV build may be present, or the packaged app cannot import it
           pip uninstall -y opencv-python opencv-contrib-python opencv-python-headless || true
-          pip install "opencv-python-headless==4.12.0.88"
+          if [ "$RUNNER_OS" = "macOS" ]; then pip install "opencv-python-headless==4.10.0.84"; else pip install "opencv-python-headless==4.12.0.88"; fi
       - name: Package the app
         shell: bash
         run: |
