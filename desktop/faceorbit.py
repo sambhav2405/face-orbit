@@ -45,6 +45,8 @@ import cv2
 import extras
 import looks
 import cloud
+import drivefind
+import base64
 
 EXTS = (".jpg", ".jpeg", ".png", ".webp", ".bmp", ".jfif")
 TOKEN = secrets.token_urlsafe(24)
@@ -436,6 +438,7 @@ class Job:
 JOB = Job()
 SHARE = extras.Share(JOB)
 CLOUD = cloud.Cloud(JOB)
+DRIVE = drivefind.Finder(JOB, DATA)
 LAST_SEEN = [time.time()]
 
 
@@ -471,6 +474,14 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/":
                 with open(os.path.join(APP, "ui.html"), encoding="utf-8") as f:
                     return self.send(200, f.read().replace("__TOKEN__", TOKEN).encode("utf-8"), "text/html; charset=utf-8")
+            if u.path == "/drive":
+                with open(os.path.join(APP, "drive.html"), encoding="utf-8") as f:
+                    return self.send(200, f.read().replace("__TOKEN__", TOKEN).encode("utf-8"), "text/html; charset=utf-8")
+            if u.path == "/api/drive":
+                return self.send(200, DRIVE.snapshot())
+            m = re.fullmatch(r"/dface/(\d+)", u.path)
+            if m and int(m.group(1)) < len(DRIVE.people):
+                return self.send(200, DRIVE.people[int(m.group(1))]["crop"], "image/jpeg")
             if u.path == "/api/state":
                 return self.send(200, JOB.snapshot(int(q.get("since", ["0"])[0]), int(q.get("v", ["-1"])[0])))
             m = re.fullmatch(r"/(thumb|full)/(\d+)", u.path)
@@ -615,6 +626,25 @@ class Handler(BaseHTTPRequestHandler):
                 except cloud.CloudError as e:
                     return self.send(200, dict(CLOUD.status(), error=str(e)))
                 return self.send(200, CLOUD.status())
+            if u.path.startswith("/api/drive/"):
+                what = u.path.rsplit("/", 1)[1]
+                try:
+                    if what == "scan":
+                        DRIVE.scan(str(body.get("link", "")))
+                    elif what == "stop":
+                        DRIVE.stop_flag = True
+                    elif what == "select":
+                        items = DRIVE.select([int(x) for x in body["people"]], body.get("mode", "any"))
+                        return self.send(200, {"total": len(items), "ids": [f["id"] for f in items[:60]]})
+                    elif what == "selfie":
+                        return self.send(200, {"people": DRIVE.selfie(base64.b64decode(body["image"]))})
+                    elif what == "save":
+                        folder = pick_folder()
+                        if folder:
+                            DRIVE.download([int(x) for x in body["people"]], body.get("mode", "any"), body.get("arrange", "none"), folder)
+                except ValueError as e:
+                    return self.send(200, {"error": str(e)})
+                return self.send(200, {"ok": True})
             if u.path == "/api/merge":
                 return self.send(200, {"id": JOB.join_people(body["ids"])})
             if u.path == "/api/reveal":

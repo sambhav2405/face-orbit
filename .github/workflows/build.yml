@@ -35,7 +35,7 @@ jobs:
           [ "$RUNNER_OS" = "macOS" ] && ICON=desktop/FaceOrbit.png
           OBJ=$(python -c "import insightface,os;print(os.path.join(os.path.dirname(insightface.__file__),'data','objects').replace(os.sep,'/'))")
           pyinstaller --noconfirm --add-data "$OBJ${SEP}objects" --windowed --name FaceOrbit --icon "$ICON" --paths desktop \
-            --add-data "desktop/ui.html${SEP}." --add-data "desktop/models${SEP}models" \
+            --add-data "desktop/ui.html${SEP}." --add-data "desktop/drive.html${SEP}." --add-data "desktop/models${SEP}models" \
             --collect-all insightface --collect-all ai_edge_litert --collect-all segno --hidden-import tkinter desktop/faceorbit.py
       - name: Check that the packaged app really starts
         timeout-minutes: 8
