@@ -1,6 +1,12 @@
 """Face Orbit - laptop app: pick a photo folder, watch photos orbit in 3D and sort themselves into people decks.
 Local only (127.0.0.1). Originals are never modified; files are copied only when you press Export."""
 import os, sys
+import multiprocessing
+
+multiprocessing.freeze_support()
+# In the packaged app a library may start "this program" again as if it were Python: do not open a second app.
+if getattr(sys, "frozen", False) and sys.argv[1:2] and sys.argv[1] in ("-c", "-m", "-B", "-S", "-I", "-E", "-s"):
+    raise SystemExit
 
 if not getattr(sys, "frozen", False):             # in the packaged app this would make OpenCV import itself
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))

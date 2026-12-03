@@ -41,17 +41,13 @@ jobs:
         timeout-minutes: 8
         shell: bash
         run: |
-          if [ "$RUNNER_OS" = "Windows" ]; then
-            timeout 400 ./dist/FaceOrbit/FaceOrbit.exe --self-test || true; cat "$LOCALAPPDATA/FaceOrbit/app.log" || true
-            grep -q "SELF TEST OK" "$LOCALAPPDATA/FaceOrbit/app.log"
-          elif [ "$RUNNER_OS" = "Linux" ]; then
-            ./dist/FaceOrbit/FaceOrbit --self-test | tee test.log || true
-            grep -q "SELF TEST OK" test.log
-          else
-            ./dist/FaceOrbit.app/Contents/MacOS/FaceOrbit --self-test | tee test.log || true
-            cat "$HOME/Library/Application Support/FaceOrbit/app.log" 2>/dev/null || true
-            grep -q "SELF TEST OK" test.log "$HOME/Library/Application Support/FaceOrbit/app.log"
-          fi
+          if [ "$RUNNER_OS" = "Windows" ]; then APP=./dist/FaceOrbit/FaceOrbit.exe
+          elif [ "$RUNNER_OS" = "Linux" ]; then APP=./dist/FaceOrbit/FaceOrbit
+          else APP=./dist/FaceOrbit.app/Contents/MacOS/FaceOrbit; fi
+          "$APP" --self-test > test.log 2>&1 || true
+          cat test.log
+          cat "$HOME/Library/Application Support/FaceOrbit/app.log" 2>/dev/null | tee -a test.log || true
+          grep -q "SELF TEST OK" test.log
       - name: Windows installer
         if: runner.os == 'Windows'
         shell: pwsh
