@@ -68,6 +68,6 @@
     });
     c.addEventListener('pointerleave', () => c.style.transform = '');
   });
-  const io = new IntersectionObserver(list => list.forEach(e => { if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); } }), { threshold: .08 });
+  const io = new IntersectionObserver(list => list.forEach(e => { if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); } }), { threshold: 0 });
   document.querySelectorAll('.reveal').forEach(n => io.observe(n));
 })();

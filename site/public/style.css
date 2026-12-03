@@ -19,12 +19,12 @@ nav a.l:hover{color:var(--ink)}
 :focus-visible{outline:2px solid var(--peach);outline-offset:3px}
 header.hero{position:relative;min-height:100svh;display:grid;place-items:center;text-align:center;padding:96px 0 60px;overflow:hidden}
 #orbit{position:absolute;inset:0;width:100%;height:100%;touch-action:pan-y}
-header.hero::after{content:"";position:absolute;inset:0;pointer-events:none;background:radial-gradient(ellipse 46% 40% at 50% 50%,rgba(11,11,13,.86),rgba(11,11,13,.35) 70%,transparent),linear-gradient(transparent 75%,var(--bg))}
+header.hero::after{content:"";position:absolute;inset:0;pointer-events:none;background:radial-gradient(ellipse 62% 48% at 50% 52%,rgba(11,11,13,.95),rgba(11,11,13,.82) 52%,transparent),linear-gradient(transparent 75%,var(--bg))}
 .hero .wrap{position:relative;z-index:2}
 .pill{display:inline-block;border:1px solid var(--line);border-radius:999px;padding:6px 15px;font-size:13px;color:var(--peach);background:rgba(255,180,84,.08)}
 h1{font:600 clamp(40px,7.4vw,86px)/1.03 var(--display);letter-spacing:-.025em;margin:22px auto 18px;max-width:14ch;text-wrap:balance}
 h1 em{font-style:italic;color:var(--amber)}
-.hero p{font-size:clamp(16px,2vw,19px);color:var(--mute);max-width:56ch;margin:0 auto 30px;text-wrap:pretty}
+.hero p{font-size:clamp(16px,2vw,19px);color:#d8d2c8;max-width:56ch;margin:0 auto 30px;text-wrap:pretty}
 .row{display:flex;gap:12px;flex-wrap:wrap;justify-content:center}
 section{padding:96px 0 0}
 h2{font:600 clamp(30px,4.4vw,50px)/1.1 var(--display);letter-spacing:-.02em;margin-bottom:14px;text-wrap:balance}
