@@ -1,0 +1,65 @@
+name: Build desktop apps
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, name: windows }
+          - { os: macos-14, name: mac-apple-silicon }
+          - { os: macos-15-intel, name: mac-intel }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r desktop/requirements.txt
+      - name: Package the app
+        shell: bash
+        run: |
+          SEP=":"; [ "$RUNNER_OS" = "Windows" ] && SEP=";"
+          ICON=desktop/FaceOrbit.ico
+          [ "$RUNNER_OS" = "macOS" ] && ICON=desktop/FaceOrbit.png
+          pyinstaller --noconfirm --windowed --name FaceOrbit --icon "$PWD/$ICON" --paths desktop \
+            --add-data "$PWD/desktop/ui.html${SEP}." --add-data "$PWD/desktop/models${SEP}models" \
+            --collect-all insightface --collect-all ai_edge_litert --collect-all segno --hidden-import tkinter desktop/faceorbit.py
+      - name: Check that the packaged app really starts
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            ./dist/FaceOrbit/FaceOrbit.exe --self-test & wait $!; cat "$LOCALAPPDATA/FaceOrbit/app.log" || true
+            grep -q "SELF TEST OK" "$LOCALAPPDATA/FaceOrbit/app.log"
+          else
+            ./dist/FaceOrbit.app/Contents/MacOS/FaceOrbit --self-test | tee test.log || true
+            cat "$HOME/Library/Application Support/FaceOrbit/app.log" 2>/dev/null || true
+            grep -q "SELF TEST OK" test.log "$HOME/Library/Application Support/FaceOrbit/app.log"
+          fi
+      - name: Windows installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          & $iscc /DVersion=1.10.0 installer\windows.iss
+      - name: Mac disk image
+        if: runner.os == 'macOS'
+        run: |
+          mkdir -p out dmg
+          cp -R dist/FaceOrbit.app dmg/
+          ln -s /Applications dmg/Applications
+          hdiutil create -volname "Face Orbit" -srcfolder dmg -ov -format UDZO "out/FaceOrbit-${{ matrix.name }}.dmg"
+      - name: Attach to the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v1.10.0' }}
+        run: |
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "Face Orbit $TAG" --notes "Phone app and desktop installers." || true
+          gh release upload "$TAG" out/* --clobber
