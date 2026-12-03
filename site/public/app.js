@@ -62,12 +62,18 @@
   }
   // cards lean towards the pointer
   if (!calm && matchMedia('(hover:hover)').matches) document.querySelectorAll('.card').forEach(c => {
+    if (c.closest('.dl')) return;                       // download buttons must never move under the pointer
     c.addEventListener('pointermove', e => {
       const r = c.getBoundingClientRect(), x = (e.clientX - r.left) / r.width - .5, y = (e.clientY - r.top) / r.height - .5;
       c.style.transform = `rotateY(${x * 9}deg) rotateX(${-y * 9}deg) translateY(-4px)`;
     });
     c.addEventListener('pointerleave', () => c.style.transform = '');
   });
+  document.querySelectorAll('.dl a.btn').forEach(a => a.addEventListener('click', () => {
+    const m = document.getElementById('dlmsg');
+    m.hidden = false;
+    m.textContent = 'Download started: ' + a.getAttribute('href').split('/').pop() + '. It is a large file, so check your browser downloads. Nothing there? Open this page in Chrome (not inside WhatsApp or Instagram), or use the releases page below.';
+  }));
   const io = new IntersectionObserver(list => list.forEach(e => { if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); } }), { threshold: 0 });
   document.querySelectorAll('.reveal').forEach(n => io.observe(n));
 })();

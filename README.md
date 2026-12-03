@@ -1,5 +1,7 @@
 # Face Orbit
 
+**Research and personal use only. Not for commercial use** (the face models are licensed for non-commercial research).
+
 Sort photos by who is in them, on your own device, and share event photos so everyone gets their own.
 
 Website and downloads: https://faceorbit.jainsambhav877.workers.dev
