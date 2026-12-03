@@ -13,20 +13,28 @@ jobs:
         include:
           - { os: windows-latest, name: windows }
           - { os: macos-15, name: mac-apple-silicon }
+          - { os: ubuntu-22.04, name: linux }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install -r desktop/requirements.txt
+      - name: Install libraries
+        shell: bash
+        run: |
+          pip install -r desktop/requirements.txt
+          # only one OpenCV build may be present, or the packaged app cannot import it
+          pip uninstall -y opencv-python opencv-contrib-python opencv-python-headless || true
+          pip install "opencv-python-headless==4.12.0.88"
       - name: Package the app
         shell: bash
         run: |
           SEP=":"; [ "$RUNNER_OS" = "Windows" ] && SEP=";"
           ICON=desktop/FaceOrbit.ico
           [ "$RUNNER_OS" = "macOS" ] && ICON=desktop/FaceOrbit.png
-          pyinstaller --noconfirm --windowed --name FaceOrbit --icon "$ICON" --paths desktop \
+          OBJ=$(python -c "import insightface,os;print(os.path.join(os.path.dirname(insightface.__file__),'data','objects').replace(os.sep,'/'))")
+          pyinstaller --noconfirm --add-data "$OBJ${SEP}objects" --windowed --name FaceOrbit --icon "$ICON" --paths desktop \
             --add-data "desktop/ui.html${SEP}." --add-data "desktop/models${SEP}models" \
             --collect-all insightface --collect-all ai_edge_litert --collect-all segno --hidden-import tkinter desktop/faceorbit.py
       - name: Check that the packaged app really starts
@@ -35,6 +43,9 @@ jobs:
           if [ "$RUNNER_OS" = "Windows" ]; then
             ./dist/FaceOrbit/FaceOrbit.exe --self-test & wait $!; cat "$LOCALAPPDATA/FaceOrbit/app.log" || true
             grep -q "SELF TEST OK" "$LOCALAPPDATA/FaceOrbit/app.log"
+          elif [ "$RUNNER_OS" = "Linux" ]; then
+            ./dist/FaceOrbit/FaceOrbit --self-test | tee test.log || true
+            grep -q "SELF TEST OK" test.log
           else
             ./dist/FaceOrbit.app/Contents/MacOS/FaceOrbit --self-test | tee test.log || true
             cat "$HOME/Library/Application Support/FaceOrbit/app.log" 2>/dev/null || true
@@ -47,6 +58,11 @@ jobs:
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
           & $iscc /DVersion=1.10.0 installer\windows.iss
+      - name: Linux archive
+        if: runner.os == 'Linux'
+        run: |
+          mkdir -p out
+          tar -C dist -czf out/FaceOrbit-linux.tar.gz FaceOrbit
       - name: Mac disk image
         if: runner.os == 'macOS'
         run: |
