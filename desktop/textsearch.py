@@ -14,10 +14,19 @@ def plain(text):
     return unicodedata.normalize("NFC", text).casefold()
 
 
+# People spell Indian document names many ways; any spelling finds all of them.
+SAME = [("aadhaar", "aadhar", "adhar", "adhaar", "आधार"), ("receipt", "रसीद", "raseed"),
+        ("marksheet", "mark sheet", "marks sheet", "अंकतालिका"), ("pan", "permanent account number")]
+
+
 def matches(text, query):
-    """Every word of the search must appear somewhere in the picture's text."""
+    """Every word of the search (or another spelling of it) must appear in the picture's text."""
     words = plain(query).split()
-    return bool(words) and all(w in text for w in words)
+    if len(words) > 1 and any(w in group for w in words for group in SAME):
+        words = [w for w in words if w not in ("card", "कार्ड")]      # the card itself often does not say "card"
+    text = f" {text} "
+    wanted = [next((g for g in SAME if w in g), (w,)) for w in words]
+    return bool(words) and all(any((" pan " if f == "pan" else f) in text for f in forms) for forms in wanted)
 
 
 class TextSearch:
