@@ -6,6 +6,10 @@ Sort photos by who is in them, on your own device, and share event photos so eve
 
 Website and downloads: https://faceorbit.jainsambhav877.workers.dev
 
+![Face Orbit website](docs/website.png)
+
+## What is in this repository
+
 - `desktop/` the Windows and macOS app (Python). Run from source: `pip install -r desktop/requirements.txt` then `python desktop/faceorbit.py`.
 - `installer/`, `.github/workflows/` how the installers are built.
 - `site/` the website.
