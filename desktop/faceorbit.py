@@ -94,10 +94,22 @@ class Cluster:
         self.id, self.sum, self.photos, self.name = cid, np.zeros(512, np.float32), {}, None
         self.best = 0.0
         self.cover = None
+        self.examples = []     # a few real faces that differ from each other (sunglasses, side view, older...)
 
     @property
     def centroid(self):
         return self.sum / (np.linalg.norm(self.sum) + 1e-9)
+
+    def see(self, emb):
+        """Keep up to 8 faces that look different from the ones already kept."""
+        if len(self.examples) < 8 and all(float(emb @ e) < 0.8 for e in self.examples):
+            self.examples.append(emb)
+
+    def link(self, other):
+        """Mean of the two best face-to-face matches: the average faces of one person can differ a lot while real photos still match."""
+        a = np.array(self.examples or [self.centroid]); b = np.array(other.examples or [other.centroid])
+        top = np.sort((a @ b.T).ravel())[::-1][:2]
+        return float(top.mean())
 
 
 ENGINE_LOCK = threading.Lock()
@@ -302,6 +314,7 @@ class Job:
                     self.clusters[best.id] = best
                     self.next_cid += 1
                 best.sum += emb * score
+                best.see(emb)
                 best.photos[idx] = box
                 q = score * min(width, 400)
                 if q > best.best and crop:
@@ -339,6 +352,27 @@ class Job:
                         overlap = len(a.photos.keys() & b.photos.keys())
                         if overlap <= 0.1 * len(b.photos) and float(a.centroid @ b.centroid) >= thr:
                             a.sum += b.sum
+                            a.examples = (a.examples + b.examples)[:12]
+                            a.photos.update(b.photos)
+                            if b.best > a.best:
+                                a.best, a.cover = b.best, b.cover
+                            a.name = a.name or b.name
+                            del self.clusters[b.id]
+                            changed = True
+            # second pass: two strong face-to-face matches join albums whose average faces differ (same person, different look)
+            changed = True
+            while changed:
+                changed = False
+                cs = sorted(self.clusters.values(), key=lambda c: -len(c.photos))
+                for i, a in enumerate(cs):
+                    for b in cs[i + 1:]:
+                        if a.id not in self.clusters or b.id not in self.clusters:
+                            continue
+                        overlap = len(a.photos.keys() & b.photos.keys())
+                        if (overlap <= 0.03 * len(b.photos) and len(b.photos) >= 2 and float(a.centroid @ b.centroid) >= 0.12
+                                and a.link(b) >= 0.62 and not (a.name and b.name and a.name != b.name)):
+                            a.sum += b.sum
+                            a.examples = (a.examples + b.examples)[:12]
                             a.photos.update(b.photos)
                             if b.best > a.best:
                                 a.best, a.cover = b.best, b.cover
