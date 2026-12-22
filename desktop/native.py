@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (QApplication, QButtonGroup, QComboBox, QDialog, Q
                                QLabel, QLineEdit, QListView, QListWidget, QListWidgetItem, QMainWindow, QMessageBox,
                                QProgressBar, QPushButton, QSlider, QSplitter, QStackedWidget, QTabWidget, QVBoxLayout, QWidget)
 
-import cloud, extras, looks, system, updater, phoneimport
+import cloud, extras, looks, system, updater, phoneimport, rewind
 import datetime
 from PySide6.QtCore import QDate
 from PySide6.QtWidgets import QDateEdit, QFileDialog as _FD
@@ -547,6 +547,148 @@ class PhonePage(QWidget):
         if self.helper:
             self.helper.close()
         super().closeEvent(e)
+
+
+class RewindPage(QWidget):
+    """Year rewind: a styled video and poster from a folder of photos. The laptop can make them bigger and richer than a phone."""
+
+    def __init__(self, win):
+        super().__init__()
+        self.win, self.folder, self.progress_now = win, "", (0, 1)
+        self.title = QLabel("Year rewind")
+        self.title.setStyleSheet("font:600 16pt 'Segoe UI'")
+        self.note = mute("Pick a folder of photos. Face Orbit chooses the best moment of each part of the year and makes a video with colour, light, layers and titles.")
+        self.note.setWordWrap(True)
+        self.b_folder = button("Choose photos folder", self.choose)
+        self.where = mute("No folder chosen")
+        self.look = QComboBox()
+        for key, st in rewind.STYLES.items():
+            self.look.addItem(f"{st['label']}  -  {st['note']}", key)
+        self.size = QComboBox()
+        for label, key in [("Phone video 1080 x 1920 (Reels, Shorts, Status)", "phone"), ("Phone video 4K 2160 x 3840 (slower, sharpest)", "phone4k"),
+                           ("Wide video 1920 x 1080 (YouTube, TV)", "wide"), ("Wide video 4K 3840 x 2160 (slower)", "wide4k"), ("Square 1080 (Instagram post)", "square")]:
+            self.size.addItem(label, key)
+        self.count = QSlider(Qt.Horizontal)
+        self.count.setRange(8, 40)
+        self.count.setValue(24)
+        self.count_label = mute("24 photos")
+        self.count.valueChanged.connect(lambda v: self.count_label.setText(f"{v} photos"))
+        self.year = QComboBox()
+        for y in range(datetime.date.today().year, datetime.date.today().year - 6, -1):
+            self.year.addItem(str(y), y)
+        self.year.insertItem(0, "Use photo dates", 0)
+        self.year.setCurrentIndex(0)
+        self.music = ""
+        self.music_label = mute("No music (add your own track if you like)")
+        self.b_music = button("Add music", self.pick_music)
+        self.b_video = button("Make video", self.video, primary=True)
+        self.b_poster = button("Make poster", self.poster)
+        self.b_open = button("Open folder", self.open_out)
+        self.b_video.setEnabled(False)
+        self.b_poster.setEnabled(False)
+        self.b_open.setEnabled(False)
+        self.preview = QLabel(alignment=Qt.AlignCenter)
+        self.preview.setMinimumHeight(260)
+        self.bar = QProgressBar(textVisible=False, maximum=1000)
+        self.status = mute("Choose a folder to begin")
+        left = QVBoxLayout()
+        for w in (self.title, self.note):
+            left.addWidget(w)
+        left.addLayout(row(self.b_folder, self.where, None))
+        left.addWidget(mute("Look"))
+        left.addWidget(self.look)
+        left.addWidget(mute("Size"))
+        left.addWidget(self.size)
+        left.addLayout(row(mute("Year"), self.year, None, mute("How many photos"), self.count, self.count_label))
+        left.addLayout(row(self.b_music, self.music_label, None))
+        left.addLayout(row(self.b_video, self.b_poster, self.b_open, None))
+        left.addWidget(self.bar)
+        left.addWidget(self.status)
+        left.addStretch(1)
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(24, 20, 24, 20)
+        lay.addLayout(left, 3)
+        lay.addWidget(self.preview, 2)
+        self.out_dir = os.path.join(os.path.expanduser("~"), "Videos", "Face Orbit Rewind")
+        self.busy = False
+        self.timer = QTimer(self, interval=500, timeout=self.tick)
+        self.timer.start()
+
+    def choose(self):
+        path = QFileDialog.getExistingDirectory(self, "Choose the folder with your photos")
+        if path:
+            self.folder = os.path.normpath(path)
+            self.where.setText(self.folder)
+            self.b_video.setEnabled(True)
+            self.b_poster.setEnabled(True)
+            self.status.setText("Ready")
+
+    def pick_music(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Choose a music file", "", "Music (*.mp3 *.m4a *.wav *.aac)")
+        self.music = path
+        self.music_label.setText(os.path.basename(path) if path else "No music (add your own track if you like)")
+
+    def photos(self):
+        out = []
+        for root, dirs, names in os.walk(self.folder):
+            dirs[:] = [d for d in dirs if not d.startswith(".") and "Rewind" not in d]
+            out += [os.path.join(root, n) for n in names if os.path.splitext(n)[1].lower() in core.EXTS]
+        return out
+
+    def make(self, kind):
+        if self.busy or not self.folder:
+            return
+        self.busy = True
+        for b in (self.b_video, self.b_poster, self.b_folder):
+            b.setEnabled(False)
+        style, size, count, year = self.look.currentData(), self.size.currentData(), self.count.value(), self.year.currentData() or None
+        music = self.music or None
+        self.status.setText("Choosing the best photos…")
+        os.makedirs(self.out_dir, exist_ok=True)
+        stamp = time.strftime("%Y%m%d_%H%M%S")
+
+        def work():
+            rw = rewind.Rewind(self.photos(), style, size, fps=30, year=year, count=count, music=music, log=lambda m: setattr(self, "_log", m))
+            poster = rw.poster(os.path.join(self.out_dir, f"Rewind_{style}_{stamp}.jpg"))
+            if kind == "poster":
+                return poster, None
+            self._log = "Making the video…"
+            video = rw.render(os.path.join(self.out_dir, f"Rewind_{style}_{stamp}.mp4"), progress=lambda a, b: setattr(self, "progress_now", (a, b)))
+            return poster, video
+        self.progress_now = (0, 1)
+        self.win.run(work, self.done)
+
+    def video(self):
+        self.make("video")
+
+    def poster(self):
+        self.make("poster")
+
+    def tick(self):
+        if self.busy:
+            a, b = self.progress_now
+            self.bar.setValue(int(1000 * a / max(1, b)))
+            if b > 1:
+                self.status.setText(f"Making the video… {100 * a // b}%")
+
+    def done(self, result):
+        self.busy = False
+        self.b_folder.setEnabled(True)
+        self.b_video.setEnabled(bool(self.folder))
+        self.b_poster.setEnabled(bool(self.folder))
+        if self.win.failed(result):
+            self.status.setText("Could not finish")
+            return
+        poster, video = result
+        self.b_open.setEnabled(True)
+        self.bar.setValue(1000)
+        pm = QPixmap(poster)
+        if not pm.isNull():
+            self.preview.setPixmap(pm.scaled(self.preview.width(), self.preview.height() - 10, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        self.status.setText("Saved in " + self.out_dir + (" (video and poster)" if video else " (poster)"))
+
+    def open_out(self):
+        system.open_path(self.out_dir) if hasattr(system, "open_path") else os.startfile(self.out_dir)
 
 
 class PhotosPage(QWidget):
@@ -1163,7 +1305,9 @@ class Window(QMainWindow):
         self.phone = PhonePage(self)
         self.tabs = tabs = QTabWidget()
         tabs.addTab(self.photos, "My photos")
+        self.rewind = RewindPage(self)
         tabs.addTab(self.phone, "From phone")
+        tabs.addTab(self.rewind, "Year rewind")
         tabs.addTab(self.drive, "Drive link")
         self.setCentralWidget(tabs)
         self.setAcceptDrops(True)

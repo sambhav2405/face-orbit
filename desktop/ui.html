@@ -122,7 +122,10 @@ button.wa{background:#25a862;color:#04210f}
   <label class="strict" title="Higher keeps look-alikes apart. Lower joins more photos into one person.">Strictness
     <input id="strict" type="range" min="0.30" max="0.55" step="0.01" value="0.40"><span class="num" id="strictVal">0.40</span></label>
   <select id="model" aria-label="Face recognition" title="Accurate finds people more reliably but is much slower"><option value="0">Fast</option><option value="1">Accurate</option></select>
+  <select id="when" aria-label="Photos from a time period" title="Only photos taken in this period"><option value="">Any time</option><option value="30">Last 30 days</option><option value="year">This year</option><option value="last">Last year</option><option value="custom">Choose dates</option></select>
+  <span id="dates" hidden><input type="date" id="dfrom" aria-label="From date"> – <input type="date" id="dto" aria-label="To date"></span>
   <button id="choose">Choose folder</button>
+  <button id="phone" title="Copy photos from a USB phone, or make a Year rewind video">Phone and rewind</button>
   <button id="drive" class="primary">Drive link</button>
   <button id="text" title="Search the words inside screenshots">Text search</button>
   <button id="cloud">Groups</button>
@@ -384,7 +387,18 @@ let tt; function toast(m){$('toast').textContent=m; $('toast').classList.add('sh
 
 /* ---------- controls and live state ---------- */
 const running=()=>['loading','reading','grouping'].includes(S.phase);
-async function choose(){$('choose').disabled=true; toast('Pick a folder in the window that opens'); await api('/api/pick',{}); $('choose').disabled=false}
+const iso=d=>d.toISOString().slice(0,10);
+function period(){const w=$('when').value, now=new Date(), y=now.getFullYear();
+  if(w==='30') return {from:iso(new Date(now-30*864e5)),to:iso(now)};
+  if(w==='year') return {from:y+'-01-01',to:iso(now)};
+  if(w==='last') return {from:(y-1)+'-01-01',to:(y-1)+'-12-31'};
+  if(w==='custom') return {from:$('dfrom').value,to:$('dto').value};
+  return {from:'',to:''}}
+$('when').onchange=()=>{$('dates').hidden=$('when').value!=='custom'; if(S.folder&&!running()) reopen()};
+$('dfrom').onchange=$('dto').onchange=()=>{if(S.folder&&!running()) reopen()};
+async function reopen(){await api('/api/open_folder',{folder:S.folder,...period()}); toast('Showing photos from the chosen period')}
+$('phone').onclick=()=>location.href=url('/phone');
+async function choose(){$('choose').disabled=true; toast('Pick a folder in the window that opens'); await api('/api/pick',period()); $('choose').disabled=false}
 $('choose').onclick=$('choose2').onclick=choose;
 $('start').onclick=async()=>{
   if(running()){await api('/api/stop',{}); return}

@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Face Orbit · Phone and rewind</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#0e0e10;color:#f4f1ec;font:14px/1.5 "Segoe UI","Nirmala UI",system-ui,sans-serif;padding:24px;display:flex;flex-direction:column;gap:18px;max-width:1100px;margin:auto}
+a{color:#ffb454;cursor:pointer}p,.mute{color:#a6a099}h1{font-size:22px}h2{font-size:17px}
+section{background:#18181b;border:1px solid rgba(255,245,230,.07);border-radius:16px;padding:20px;display:flex;flex-direction:column;gap:12px}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+select,input{background:#222226;border:1px solid rgba(255,245,230,.1);color:inherit;border-radius:10px;padding:9px 12px;font:14px "Segoe UI",sans-serif}
+button{font:600 14px "Segoe UI",sans-serif;background:rgba(255,255,255,.07);color:inherit;border:1px solid rgba(255,245,230,.1);border-radius:12px;padding:10px 18px;cursor:pointer}
+button.primary{background:#ffb454;color:#241503;border-color:#ffb454}button:disabled{opacity:.4;cursor:default}
+.bar{height:8px;background:#222226;border-radius:4px;overflow:hidden}.bar i{display:block;height:100%;width:0;background:#ffb454;transition:width .3s}
+.steps{display:flex;gap:10px;flex-wrap:wrap}.steps span{background:#222226;border-radius:10px;padding:7px 12px}
+.styles{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:10px}
+.style{border:2px solid rgba(255,245,230,.1);border-radius:12px;padding:12px;cursor:pointer;display:flex;flex-direction:column;gap:3px}
+.style.on{border-color:#ffb454;background:rgba(255,180,84,.08)}.style b{font-size:15px}.style span{font-size:12px;color:#a6a099}
+#poster{max-width:360px;border-radius:12px;display:none}
+</style></head><body>
+<div class="row"><a id="back">← Back</a><h1>Phone photos and Year rewind</h1></div>
+
+<section>
+  <h2>Copy photos from your phone</h2>
+  <div class="steps"><span>1 Plug in the USB cable</span><span>2 Unlock the phone</span><span>3 Tap the USB notice, choose File transfer</span><span>4 Allow access</span></div>
+  <p>No USB debugging. Photos are only copied: nothing on the phone is changed or deleted.</p>
+  <div class="row"><select id="dev" aria-label="Phone"></select>
+    <select id="when"><option value="">Any time</option><option value="30">Last 30 days</option><option value="year">This year</option><option value="last">Last year</option><option value="custom">Choose dates</option></select>
+    <span id="dates" hidden><input type="date" id="dfrom"> – <input type="date" id="dto"></span></div>
+  <div class="row"><button id="dest">Save to…</button><span class="mute" id="destv"></span></div>
+  <div class="row"><button class="primary" id="find">Find photos</button><button id="copy" disabled>Copy</button><button id="pause" disabled>Pause</button><button id="stopc" disabled>Stop</button><button id="sort" disabled>Sort these photos</button><button id="opend">Open folder</button></div>
+  <div class="bar"><i id="pfill"></i></div><p id="pmsg" aria-live="polite"></p>
+</section>
+
+<section>
+  <h2>Year rewind</h2>
+  <p>Choose a folder of photos. Face Orbit picks the best moment of each part of the year and makes a video and a poster, in layers: colour, light, titles.</p>
+  <div class="row"><button id="rfolder" class="primary">Choose photos folder</button><span class="mute" id="rfolderv">No folder chosen</span></div>
+  <div class="styles" id="styles"></div>
+  <div class="row"><select id="size"><option value="phone">Phone video 1080×1920 (Reels, Shorts, Status)</option><option value="phone4k">Phone video 4K (slower, sharpest)</option><option value="wide">Wide video 1920×1080 (YouTube, TV)</option><option value="wide4k">Wide video 4K (slower)</option><option value="square">Square 1080 (Instagram post)</option></select>
+    <label class="mute">Photos <input type="number" id="count" min="8" max="40" value="24" style="width:70px"></label>
+    <label class="mute">Year <input type="number" id="year" min="2000" max="2100" placeholder="auto" style="width:90px"></label></div>
+  <div class="row"><button class="primary" id="rvideo" disabled>Make video</button><button id="rposter" disabled>Make poster only</button><button id="ropen">Open folder</button></div>
+  <div class="bar"><i id="rfill"></i></div><p id="rmsg" aria-live="polite"></p>
+  <img id="poster" alt="Poster preview">
+</section>
+<script>
+const T="__TOKEN__", $=id=>document.getElementById(id), u=p=>p+(p.includes('?')?'&':'?')+'t='+T;
+const api=(p,b)=>fetch(u(p),b===undefined?{}:{method:'POST',body:JSON.stringify(b)}).then(r=>r.json());
+$('back').href=u('/');
+let style='film', rfolder='', haveDev='', posterSeen=false;
+const iso=d=>d.toISOString().slice(0,10);
+function period(){const w=$('when').value, n=new Date(), y=n.getFullYear();
+  if(w==='30') return {from:iso(new Date(n-30*864e5)),to:iso(n)}; if(w==='year') return {from:y+'-01-01',to:iso(n)};
+  if(w==='last') return {from:(y-1)+'-01-01',to:(y-1)+'-12-31'}; if(w==='custom') return {from:$('dfrom').value,to:$('dto').value}; return {from:'',to:''}}
+$('when').onchange=()=>$('dates').hidden=$('when').value!=='custom';
+const post=(op,x={})=>api('/api/phone',{op,...x});
+$('find').onclick=()=>post('find',{device:$('dev').value,...period()});
+$('copy').onclick=()=>post('copy'); $('pause').onclick=()=>post('pause'); $('stopc').onclick=()=>post('stop');
+$('dest').onclick=()=>post('dest'); $('opend').onclick=()=>post('open'); $('sort').onclick=async()=>{await post('sort'); location.href=u('/')};
+$('rfolder').onclick=async()=>{const r=await api('/api/rewind',{op:'folder'}); rfolder=r.folder||rfolder; $('rfolderv').textContent=rfolder||'No folder chosen'; $('rvideo').disabled=$('rposter').disabled=!rfolder};
+const make=kind=>api('/api/rewind',{op:'make',kind,style,size:$('size').value,count:+$('count').value,year:+$('year').value||0});
+$('rvideo').onclick=()=>make('video'); $('rposter').onclick=()=>make('poster'); $('ropen').onclick=()=>api('/api/rewind',{op:'open'});
+const mb=n=>(n/1e6).toFixed(0)+' MB';
+async function tick(){
+  try{
+    const r=await api('/api/phone'), p=r.phone, w=r.rewind;
+    const names=p.devices.map(d=>d.path).join('|');
+    if(names!==haveDev){haveDev=names; $('dev').textContent=''; for(const d of p.devices){const o=document.createElement('option'); o.value=d.path; o.textContent=d.name; $('dev').append(o)}}
+    $('destv').textContent=p.dest;
+    const t=p.transfer, running=t&&!t.finished;
+    $('pmsg').textContent=!p.win?'Phone import works on Windows only.':t?`${t.done} of ${t.total} photos · ${t.copied} copied, ${t.skipped} already there`+(t.failed?`, ${t.failed} failed`:'')+(t.finished?(t.stopped?' · stopped':' · done'):''):(p.busy&&p.found?p.msg+' '+p.found+' so far…':p.msg);
+    $('pfill').style.width=t?100*t.bytes/Math.max(1,t.total_bytes)+'%':'0';
+    $('find').disabled=p.busy||running; $('copy').disabled=!p.count||running||p.busy; $('pause').disabled=!running; $('pause').textContent=t&&t.paused?'Continue':'Pause';
+    $('stopc').disabled=!running; $('sort').disabled=!(t&&t.finished&&(t.copied+t.skipped));
+    if(!$('styles').children.length){for(const s of w.styles){const d=document.createElement('div'); d.className='style'+(s.key===style?' on':''); d.innerHTML='<b></b><span></span>'; d.firstChild.textContent=s.label; d.lastChild.textContent=s.note;
+      d.onclick=()=>{style=s.key; [...$('styles').children].forEach(c=>c.classList.toggle('on',c===d))}; $('styles').append(d)}}
+    $('rmsg').textContent=w.msg; $('rfill').style.width=100*w.progress+'%';
+    $('rvideo').disabled=$('rposter').disabled=!rfolder||w.busy; $('rfolder').disabled=w.busy;
+    if(w.poster&&!posterSeen){posterSeen=true; $('poster').src=u('/rewind/poster')+'&n='+Date.now(); $('poster').style.display='block'}
+    if(w.busy) posterSeen=false;
+  }catch(e){}
+  setTimeout(tick,1000);
+}
+tick();
+</script></body></html>

@@ -47,9 +47,10 @@ import looks
 import cloud
 import drivefind
 import textsearch
+import phoneweb
 import base64
 
-VERSION = "1.11.0"
+VERSION = "1.12.0"
 EXTS = (".jpg", ".jpeg", ".png", ".webp", ".bmp", ".jfif")
 TOKEN = secrets.token_urlsafe(24)
 THUMBS = os.path.join(DATA, "thumbs")
@@ -606,6 +607,14 @@ def pick_folder():
     return system.pick_folder()
 
 
+def _day(text):
+    import datetime
+    try:
+        return datetime.date.fromisoformat(text) if text else None
+    except ValueError:
+        return None
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
@@ -642,6 +651,15 @@ class Handler(BaseHTTPRequestHandler):
             m = re.fullmatch(r"/dface/(\d+)", u.path)
             if m and int(m.group(1)) < len(DRIVE.people):
                 return self.send(200, DRIVE.people[int(m.group(1))]["crop"], "image/jpeg")
+            if u.path == "/phone":
+                with open(os.path.join(APP, "phone.html"), encoding="utf-8") as f:
+                    return self.send(200, f.read().replace("__TOKEN__", TOKEN).encode("utf-8"), "text/html; charset=utf-8")
+            if u.path == "/api/phone":
+                phoneweb.PHONE.refresh()
+                return self.send(200, {"phone": phoneweb.PHONE.snapshot(), "rewind": phoneweb.REWIND.snapshot()})
+            if u.path == "/rewind/poster" and phoneweb.REWIND.poster and os.path.exists(phoneweb.REWIND.poster):
+                with open(phoneweb.REWIND.poster, "rb") as f:
+                    return self.send(200, f.read(), "image/jpeg")
             if u.path == "/text":
                 with open(os.path.join(APP, "text.html"), encoding="utf-8") as f:
                     return self.send(200, f.read().replace("__TOKEN__", TOKEN).encode("utf-8"), "text/html; charset=utf-8")
@@ -691,12 +709,38 @@ class Handler(BaseHTTPRequestHandler):
             n = int(self.headers.get("Content-Length") or 0)
             body = json.loads(self.rfile.read(n) or b"{}")
             if u.path == "/api/pick":
+                JOB.date_from = _day(body.get("from")); JOB.date_to = _day(body.get("to"))
                 folder = pick_folder()
                 if folder and os.path.isdir(folder):
                     SHARE.stop()
                     JOB.open_folder(folder)
                 return self.send(200, {"folder": folder})
+            if u.path == "/api/phone":
+                P, op = phoneweb.PHONE, body.get("op")
+                if op == "find": P.find(body.get("device"), body.get("from"), body.get("to"))
+                elif op == "copy": P.copy()
+                elif op == "pause": P.pause()
+                elif op == "stop": P.stop()
+                elif op == "dest":
+                    d = pick_folder()
+                    if d and os.path.isdir(d): P.dest = os.path.normpath(d)
+                elif op == "open": system.open_path(P.dest)
+                elif op == "sort" and os.path.isdir(P.dest):
+                    JOB.open_folder(P.dest)
+                return self.send(200, {"ok": True})
+            if u.path == "/api/rewind":
+                R, op = phoneweb.REWIND, body.get("op")
+                if op == "folder":
+                    d = pick_folder()
+                    if d and os.path.isdir(d): R.folder = os.path.normpath(d)
+                    return self.send(200, {"folder": getattr(R, "folder", "")})
+                if op == "make":
+                    R.make(getattr(R, "folder", ""), body.get("kind", "video"), body.get("style", "film"), body.get("size", "phone"),
+                           int(body.get("count", 24)), int(body.get("year") or 0), body.get("music"))
+                if op == "open": system.open_path(R.out_dir)
+                return self.send(200, {"ok": True, "folder": getattr(R, "folder", "")})
             if u.path == "/api/open_folder":
+                JOB.date_from = _day(body.get("from")); JOB.date_to = _day(body.get("to"))
                 if os.path.isdir(body.get("folder", "")):
                     JOB.open_folder(os.path.normpath(body["folder"]))
                     return self.send(200, {"ok": True})
@@ -892,7 +936,7 @@ def self_test():
     Image.new("RGB", (640, 480), (90, 90, 90)).save(p)
     from ai_edge_litert.interpreter import Interpreter
     Interpreter(model_path=os.path.join(APP, "models", "nima_aesthetic_fp16.tflite")).allocate_tensors()
-    assert os.path.exists(os.path.join(APP, "ui.html")) and os.path.exists(os.path.join(APP, "text.html"))
+    assert os.path.exists(os.path.join(APP, "ui.html")) and os.path.exists(os.path.join(APP, "text.html")) and os.path.exists(os.path.join(APP, "phone.html"))
     TEXT.read(np.full((200, 600, 3), 255, np.uint8))        # the text reader and its models start
     print("SELF TEST OK")
 
