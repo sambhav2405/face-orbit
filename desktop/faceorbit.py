@@ -49,6 +49,7 @@ import drivefind
 import textsearch
 import base64
 
+VERSION = "1.11.0"
 EXTS = (".jpg", ".jpeg", ".png", ".webp", ".bmp", ".jfif")
 TOKEN = secrets.token_urlsafe(24)
 THUMBS = os.path.join(DATA, "thumbs")
@@ -89,15 +90,41 @@ def thumb_file(path, img=None):
     return out
 
 
+def photo_date(path):
+    """The day a photo was taken: EXIF date taken, else the file's date."""
+    import datetime
+    try:
+        from PIL import Image
+        ex = Image.open(path).getexif()
+        text = ex.get_ifd(0x8769).get(36867) or ex.get(306)
+        if text:
+            return datetime.datetime.strptime(str(text)[:10], "%Y:%m:%d").date()
+    except Exception:
+        pass
+    return datetime.date.fromtimestamp(os.path.getmtime(path))
+
+
 class Cluster:
     def __init__(self, cid):
         self.id, self.sum, self.photos, self.name = cid, np.zeros(512, np.float32), {}, None
         self.best = 0.0
         self.cover = None
+        self.examples = []     # a few real faces that differ from each other (sunglasses, side view, older...)
 
     @property
     def centroid(self):
         return self.sum / (np.linalg.norm(self.sum) + 1e-9)
+
+    def see(self, emb):
+        """Keep up to 8 faces that look different from the ones already kept."""
+        if len(self.examples) < 8 and all(float(emb @ e) < 0.8 for e in self.examples):
+            self.examples.append(emb)
+
+    def link(self, other):
+        """Mean of the two best face-to-face matches: the average faces of one person can differ a lot while real photos still match."""
+        a = np.array(self.examples or [self.centroid]); b = np.array(other.examples or [other.centroid])
+        top = np.sort((a @ b.T).ravel())[::-1][:2]
+        return float(top.mean())
 
 
 ENGINE_LOCK = threading.Lock()
@@ -137,6 +164,12 @@ class Job:
             self.logs.append({"t": time.strftime("%H:%M:%S"), "m": text})
             self.logs = self.logs[-60:]
 
+    date_from = date_to = None            # datetime.date or None: only photos taken between these days
+
+    def in_dates(self, path):
+        d = photo_date(path)
+        return (not self.date_from or d >= self.date_from) and (not self.date_to or d <= self.date_to)
+
     def open_folder(self, folder):
         if self.thread and self.thread.is_alive():
             return
@@ -147,6 +180,8 @@ class Job:
         for root, dirs, names in os.walk(folder):
             dirs[:] = [d for d in dirs if not d.startswith(".") and "FaceOrbit" not in d]
             files += [os.path.join(root, n) for n in names if os.path.splitext(n)[1].lower() in EXTS]
+        if self.date_from or self.date_to:
+            files = [f for f in files if self.in_dates(f)]
         with self.lock:
             self.files = sorted(files)
             self.phase = "idle"
@@ -154,8 +189,30 @@ class Job:
         self.log(f"Found {len(files)} photos in {os.path.basename(folder) or folder}")
 
     def load_engine(self):
+        """The model the person chose for their own albums."""
+        with ENGINE_LOCK:
+            return self._load_accurate() if accurate() else self._load_engine()
+
+    def load_fast(self):
+        """Groups always use the small model: everyone in a group must describe faces the same way."""
         with ENGINE_LOCK:
             return self._load_engine()
+
+    def _load_accurate(self):
+        if getattr(self, "engine_hq", None) is None:
+            from insightface.app import FaceAnalysis
+            from insightface.model_zoo import get_model
+            self._load_engine()                                    # decides processor or graphics card
+            providers = self.engine.models["recognition"].session.get_providers()
+            app = FaceAnalysis(name="buffalo_s", root=DATA, providers=providers, allowed_modules=["detection", "recognition"])
+            big = get_model(accurate_model(self.log), providers=providers)
+            ctx = 0 if providers[0] != "CPUExecutionProvider" else -1
+            big.prepare(ctx_id=ctx)
+            app.models["recognition"] = big
+            app.prepare(ctx_id=ctx, det_size=(640, 640))
+            self.log("Using the accurate face model")
+            self.engine_hq = app
+        return self.engine_hq
 
     def _load_engine(self):
         if self.engine is None:
@@ -203,7 +260,7 @@ class Job:
         try:
             self.log("Loading the face recognition models (the first time they are downloaded, about 120 MB)")
             engine = self.load_engine()
-            cache_file = os.path.join(DATA, "faces2-" + hashlib.sha1(self.folder.lower().encode("utf-8", "surrogatepass")).hexdigest()[:16] + ".pkl")
+            cache_file = os.path.join(DATA, ("hq-" if accurate() else "") + "faces2-" + hashlib.sha1(self.folder.lower().encode("utf-8", "surrogatepass")).hexdigest()[:16] + ".pkl")
             try:
                 with open(cache_file, "rb") as f:
                     cache = pickle.load(f)
@@ -302,6 +359,7 @@ class Job:
                     self.clusters[best.id] = best
                     self.next_cid += 1
                 best.sum += emb * score
+                best.see(emb)
                 best.photos[idx] = box
                 q = score * min(width, 400)
                 if q > best.best and crop:
@@ -339,6 +397,27 @@ class Job:
                         overlap = len(a.photos.keys() & b.photos.keys())
                         if overlap <= 0.1 * len(b.photos) and float(a.centroid @ b.centroid) >= thr:
                             a.sum += b.sum
+                            a.examples = (a.examples + b.examples)[:12]
+                            a.photos.update(b.photos)
+                            if b.best > a.best:
+                                a.best, a.cover = b.best, b.cover
+                            a.name = a.name or b.name
+                            del self.clusters[b.id]
+                            changed = True
+            # second pass: two strong face-to-face matches join albums whose average faces differ (same person, different look)
+            changed = True
+            while changed:
+                changed = False
+                cs = sorted(self.clusters.values(), key=lambda c: -len(c.photos))
+                for i, a in enumerate(cs):
+                    for b in cs[i + 1:]:
+                        if a.id not in self.clusters or b.id not in self.clusters:
+                            continue
+                        overlap = len(a.photos.keys() & b.photos.keys())
+                        if (overlap <= 0.03 * len(b.photos) and len(b.photos) >= 2 and float(a.centroid @ b.centroid) >= 0.12
+                                and a.link(b) >= 0.62 and not (a.name and b.name and a.name != b.name)):
+                            a.sum += b.sum
+                            a.examples = (a.examples + b.examples)[:12]
                             a.photos.update(b.photos)
                             if b.best > a.best:
                                 a.best, a.cover = b.best, b.cover
@@ -476,6 +555,51 @@ CLOUD = cloud.Cloud(JOB)
 DRIVE = drivefind.Finder(JOB, DATA)
 TEXT = textsearch.TextSearch(DATA, imread, JOB.log)
 LAST_SEEN = [time.time()]
+
+
+BIG_URL = "https://github.com/deepinsight/insightface/releases/download/v0.7/buffalo_l.zip"
+BIG_SHA = "4c06341c33c2ca1f86781dab0e829f88ad5b64be9fba56e56bc9ebdefc619e43"
+
+
+def accurate():
+    return os.path.exists(os.path.join(DATA, "accurate.txt"))
+
+
+def set_accurate(on):
+    flag = os.path.join(DATA, "accurate.txt")
+    if on:
+        open(flag, "w").close()
+    elif os.path.exists(flag):
+        os.remove(flag)
+
+
+def accurate_model(log):
+    """The larger buffalo_l recognition model, fetched once from InsightFace (non-commercial use)."""
+    import hashlib, shutil, urllib.request, zipfile
+    target = os.path.join(DATA, "models", "buffalo_l", "w600k_r50.onnx")
+    if os.path.exists(target):
+        return target
+    os.makedirs(os.path.dirname(target), exist_ok=True)
+    have = os.path.expanduser("~/.insightface/models/buffalo_l/w600k_r50.onnx")
+    part = target + ".part"
+    if os.path.exists(have):
+        shutil.copyfile(have, part)
+    else:
+        log("Downloading the accurate face model, about 290 MB. This happens once.")
+        archive = target + ".zip"
+        urllib.request.urlretrieve(BIG_URL, archive)
+        with zipfile.ZipFile(archive) as z, open(part, "wb") as out:
+            name = next(n for n in z.namelist() if n.endswith("w600k_r50.onnx"))
+            with z.open(name) as src:
+                shutil.copyfileobj(src, out)
+        os.remove(archive)
+    with open(part, "rb") as f:
+        digest = hashlib.file_digest(f, "sha256").hexdigest()
+    if digest != BIG_SHA:
+        os.remove(part)
+        raise RuntimeError("The model file did not match. Try again.")
+    os.replace(part, target)
+    return target
 
 
 def pick_folder():
@@ -658,6 +782,8 @@ class Handler(BaseHTTPRequestHandler):
                 try:
                     if what == "login":
                         CLOUD.login(str(body.get("user", "")), str(body.get("password", "")))
+                    elif what == "signup":
+                        CLOUD.signup(str(body.get("user", "")), str(body.get("password", "")))
                     elif what == "logout":
                         CLOUD.logout()
                     elif what == "upload":
@@ -669,6 +795,22 @@ class Handler(BaseHTTPRequestHandler):
                             CLOUD.download(body["group"], folder)
                     elif what == "stop":
                         CLOUD.stop_flag = True
+                    elif not what:
+                        if CLOUD.user and not CLOUD.fresh:
+                            CLOUD.refresh()
+                    elif what == "create":
+                        gid = CLOUD.create(str(body.get("name", "")), str(body.get("me", "")), body.get("days", 30))
+                        return self.send(200, dict(CLOUD.status(), made=gid))
+                    elif what == "invite":
+                        return self.send(200, dict(CLOUD.status(), invite=CLOUD.invite(body["group"])))
+                    elif what == "stage":
+                        CLOUD.stage(body["data"], bool(body.get("first")), bool(body.get("new", True)), str(body.get("name", "")))
+                    elif what == "info":
+                        return self.send(200, dict(CLOUD.status(), info=CLOUD.info(body["group"])))
+                    elif what in ("setting", "newcode", "member", "remove", "delete"):
+                        CLOUD.manage(body["group"], what, body)
+                    elif what == "send":
+                        CLOUD.send_staged(body["group"])
                 except cloud.CloudError as e:
                     return self.send(200, dict(CLOUD.status(), error=str(e)))
                 return self.send(200, CLOUD.status())
@@ -691,6 +833,21 @@ class Handler(BaseHTTPRequestHandler):
                 except ValueError as e:
                     return self.send(200, {"error": str(e)})
                 return self.send(200, {"ok": True})
+            if u.path == "/api/model":
+                if "accurate" in body and bool(body["accurate"]) != accurate():
+                    if (JOB.thread and JOB.thread.is_alive()) or DRIVE.snapshot().get("state", {}).get("phase") in ("listing", "reading", "saving"):
+                        return self.send(200, {"accurate": accurate(), "error": "Please wait for the current work to finish"})
+                    if body["accurate"]:
+                        try:
+                            accurate_model(JOB.log)
+                        except Exception as e:
+                            traceback.print_exc()
+                            return self.send(200, {"accurate": False, "error": "Could not get the model. Check the internet and try again."})
+                    set_accurate(bool(body["accurate"]))
+                    DRIVE.people = []
+                    if JOB.folder:
+                        JOB.open_folder(JOB.folder)          # old results were made with the other model
+                return self.send(200, {"accurate": accurate()})
             if u.path == "/api/selfie":
                 try:
                     return self.send(200, {"people": JOB.find_me(base64.b64decode(body["image"]))})

@@ -130,7 +130,7 @@ class Finder:
 
     def _read(self, fid):
         engine = self.job.load_engine()
-        cache_file = os.path.join(self.dir, f"drive-{hashlib.sha1(fid.encode()).hexdigest()[:16]}.pkl")
+        cache_file = os.path.join(self.dir, ("hq-" if os.path.exists(os.path.join(self.dir, "accurate.txt")) else "") + f"drive-{hashlib.sha1(fid.encode()).hexdigest()[:16]}.pkl")
         try:
             with open(cache_file, "rb") as f:
                 cache = pickle.load(f)                    # face numbers only, no pictures

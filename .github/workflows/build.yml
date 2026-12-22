@@ -54,7 +54,7 @@ jobs:
         run: |
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
-          & $iscc /DVersion=1.10.0 installer\windows.iss
+          & $iscc /DVersion=1.11.0 installer\windows.iss
       - name: Linux archive
         if: runner.os == 'Linux'
         run: |

@@ -121,10 +121,11 @@ button.wa{background:#25a862;color:#04210f}
   <div id="folder">No folder chosen</div>
   <label class="strict" title="Higher keeps look-alikes apart. Lower joins more photos into one person.">Strictness
     <input id="strict" type="range" min="0.30" max="0.55" step="0.01" value="0.40"><span class="num" id="strictVal">0.40</span></label>
+  <select id="model" aria-label="Face recognition" title="Accurate finds people more reliably but is much slower"><option value="0">Fast</option><option value="1">Accurate</option></select>
   <button id="choose">Choose folder</button>
   <button id="drive" class="primary">Drive link</button>
   <button id="text" title="Search the words inside screenshots">Text search</button>
-  <button id="cloud">Cloud groups</button>
+  <button id="cloud">Groups</button>
   <button id="everyone" disabled title="One folder for each person">Folders for everyone</button>
   <button id="wifi" disabled>Wi-Fi share</button>
   <button id="me" disabled title="Take a selfie and see your own photos">Find me</button>
@@ -527,60 +528,171 @@ function takeSelfie(){return new Promise(done=>{
     .then(s=>{if(over){s.getTracks().forEach(t=>t.stop());return} stream=s; v.srcObject=s}).catch(none);
 })}
 </script>
-<dialog id="cdlg" aria-label="Cloud groups">
-  <h2>Cloud groups</h2>
-  <form id="clogin">
+<dialog id="cdlg" aria-label="Groups">
+  <div class="ghead"><div><h2>Groups</h2><p id="cwho">Share event photos privately</p></div>
+    <button id="cout">Log out</button><button id="cclose">Close</button></div>
+  <p id="cerr" role="alert"></p>
+  <form id="clogin" class="card">
     <p>Log in with the same user name and password as the phone app.</p>
     <input id="cuser" placeholder="User name" autocomplete="username" required minlength="4">
     <input id="cpass" type="password" placeholder="Password" autocomplete="current-password" required minlength="8">
+    <input id="cpass2" type="password" placeholder="Password again" autocomplete="new-password" hidden>
+    <p id="cnote" hidden>No email or phone number is asked, so a forgotten password cannot be reset. Write it down.</p>
     <button class="primary" id="cgo">Log in</button>
+    <button type="button" id="cswap">Create a new account</button>
   </form>
   <div id="cmain">
-    <p id="cwho"></p>
-    <select id="cgroup" aria-label="Group"></select>
-    <label><input type="radio" name="cwhat" value="shown" checked> Photos picked in the side panel (<span id="cn">0</span>)</label>
-    <label><input type="radio" name="cwhat" value="all"> Every photo in the open folder (<span id="call">0</span>)</label>
-    <div class="drow"><button class="primary" id="cup">Upload to group</button><button id="cdown">Download group</button></div>
-    <div class="bar"><i id="cfill"></i></div>
-    <p id="cmsg" aria-live="polite"></p>
-    <div class="drow"><button id="cstop">Stop</button><button id="cout">Log out</button></div>
+    <div class="gcols">
+      <nav><button class="primary" id="cnew">+ New group</button><div id="clist"></div></nav>
+      <section id="cform" class="card" hidden>
+        <h3>New group</h3>
+        <input id="cname" placeholder="Group name" maxlength="60">
+        <input id="cme" placeholder="Your name" maxlength="40">
+        <select id="cdays" aria-label="Delete after"><option value="7">Delete after 7 days</option><option value="30" selected>Delete after 30 days</option><option value="90">Delete after 90 days</option></select>
+        <p>Anyone who has the invite can join and see every photo. Send it only to people you trust.</p>
+        <button class="primary" id="cmake">Create and show QR</button>
+      </section>
+      <section id="cdetail" hidden>
+        <div class="card"><h3 id="ctitle"></h3>
+          <div class="drow"><button class="primary" id="cpick">Add photos or videos</button><button id="cqrb">Show invite QR</button><button id="cdown">Download all</button></div>
+          <input id="cfiles" type="file" accept="image/*,video/*" multiple hidden>
+          <div class="bar"><i id="cfill"></i></div>
+          <p id="cmsg" aria-live="polite"></p><button id="cstop" hidden>Stop</button>
+        </div>
+        <div class="card" id="cqrbox" hidden>
+          <img id="cqr" alt="Invite QR code">
+          <p>Scan with your phone camera, open in Face Orbit, take the selfie.</p>
+          <button id="ccopy">Copy invite link</button>
+        </div>
+        <details class="card" id="cset"><summary>Group settings</summary><div id="csetbody"></div></details>
+        <details class="card"><summary>Upload from the open folder</summary>
+          <label><input type="radio" name="cwhat" value="shown" checked> Photos picked in the side panel (<span id="cn">0</span>)</label>
+          <label><input type="radio" name="cwhat" value="all"> Every photo in the open folder (<span id="call">0</span>)</label>
+          <button id="cup">Upload these</button>
+        </details>
+      </section>
+      <section id="cnone" class="card"><h3>How it works</h3><p>1. Make a group.<br>2. Add photos.<br>3. Show the QR and scan it with a phone.</p></section>
+    </div>
   </div>
-  <p id="cerr" role="alert"></p>
-  <div class="drow"><button id="cclose">Close</button></div>
 </dialog>
 <style>
-#cdlg h2{margin-bottom:8px}#cdlg input:not([type=radio]),#cdlg select{display:block;width:100%;margin:8px 0;padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:#2b2b2d;color:var(--ink);font:14px 'Segoe UI';user-select:text}
-#cdlg label{display:flex;gap:8px;align-items:center;margin:6px 0;text-align:left}#cdlg .bar{margin-top:14px}#cdlg p{color:var(--mute);margin:8px 0}#cerr{color:#ff8a80!important}
+#cdlg{width:min(780px,94vw);max-height:90vh;padding:22px}
+#cdlg .ghead{display:flex;gap:8px;align-items:center;margin-bottom:14px;text-align:left}#cdlg .ghead div{flex:1}
+#cdlg h2{font-size:22px}#cdlg h3{font-size:16px;margin-bottom:8px}
+#cdlg p{color:var(--mute);margin:8px 0}#cerr{color:#ff8a80!important}#cerr:empty{display:none}
+#cdlg .card{background:rgba(255,255,255,.05);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:12px;text-align:left}
+#cdlg input:not([type=radio]):not([type=checkbox]),#cdlg select{display:block;width:100%;margin:8px 0;padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:#2b2b2d;color:var(--ink);font:14px 'Segoe UI';user-select:text}
+#cdlg input[hidden],#cdlg [hidden]{display:none!important}
+#cdlg .gcols{display:grid;grid-template-columns:210px 1fr;gap:14px;align-items:start}
+#cdlg nav{display:flex;flex-direction:column;gap:8px}#clist{display:flex;flex-direction:column;gap:6px;max-height:50vh;overflow:auto}
+#clist button{text-align:left;border:1px solid var(--line)}#clist button small{display:block;color:var(--mute);font-weight:400}
+#clist button[aria-current=true]{border-color:var(--amber);background:rgba(255,180,84,.12)}
+#cdlg .drow{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-start;margin:0}
+#cdlg .bar{margin-top:14px}#cdlg label{display:flex;gap:8px;align-items:center;margin:8px 0}#cdlg summary{cursor:pointer}
+#cqrbox{text-align:center!important}#cqr{width:230px;height:230px;border-radius:12px;background:#fff;image-rendering:pixelated}
 header{overflow:hidden}header button{white-space:nowrap}
 @media (max-width:1560px){header{gap:10px;padding:0 14px}header button{padding-left:11px;padding-right:11px}label.strict input{width:80px}#folder{min-width:0}}
-@media (max-width:1360px){label.strict{display:none}header h1{display:none}}
+@media (max-width:1500px){label.strict{display:none}header h1{display:none}}
+@media (max-width:640px){#cdlg .gcols{grid-template-columns:1fr}}
 </style>
 <script>
-let cloudTimer, cloudState={groups:[],work:{}};
+let cloudTimer, cloudState={groups:[],work:{}}, gpick='', making=false, ginvite='';
 const shownIds=()=>{try{return $('side').classList.contains('open')?outIds():[]}catch(e){return []}};
 function paintCloud(r){
   cloudState=r; $('cerr').textContent=r.error||'';
-  $('clogin').style.display=r.user?'none':''; $('cmain').style.display=r.user?'':'none';
+  $('clogin').hidden=!!r.user; $('cmain').hidden=$('cout').hidden=!r.user;
+  $('cwho').textContent=r.user?'Logged in as '+r.user:'Share event photos privately';
   if(!r.user) return;
-  $('cwho').textContent=r.groups.length?'Logged in as '+r.user:'Logged in as '+r.user+'. No groups yet: create one in the phone app, then log in here again.';
-  const box=$('cgroup'), sig=r.groups.map(g=>g.id).join();
-  if(box.dataset.sig!==sig){box.dataset.sig=sig; box.length=0; r.groups.forEach(g=>box.add(new Option(g.name+(g.admin?' (admin)':''),g.id)))}
-  const w=r.work||{}, n=shownIds().length;
-  $('cn').textContent=n; $('call').textContent=S.total||0;
+  if(!r.groups.some(g=>g.id===gpick)) gpick='';
+  $('clist').replaceChildren(...r.groups.map(g=>{const b=document.createElement('button'), s=document.createElement('small');
+    b.textContent=g.name; s.textContent=g.admin?'Admin':'Member'; b.append(s); b.setAttribute('aria-current',g.id===gpick);
+    b.onclick=()=>{gpick=g.id; making=false; $('cqrbox').hidden=true; $('cset').open=false; paintCloud(cloudState)}; return b}));
+  const g=r.groups.find(g=>g.id===gpick);
+  $('cform').hidden=!making; $('cdetail').hidden=making||!g; $('cnone').hidden=making||!!g;
+  $('ctitle').textContent=g?g.name:'';
+  const w=r.work||{};
+  $('cn').textContent=shownIds().length; $('call').textContent=S.total||0;
   $('cfill').style.transform=`scaleX(${w.total?w.done/w.total:0})`;
   $('cmsg').textContent=w.running?w.what+' '+w.done+' / '+w.total:(w.message||'');
-  $('cup').disabled=$('cdown').disabled=w.running||!r.groups.length; $('cstop').disabled=!w.running;
+  $('cpick').disabled=$('cup').disabled=$('cdown').disabled=!!w.running; $('cstop').hidden=!w.running;
 }
-const cloudCall=async(what,body)=>paintCloud(await api('/api/cloud'+(what?'/'+what:''),body||{}));
+const cloudCall=async(what,body)=>{const r=await api('/api/cloud'+(what?'/'+what:''),body||{}); paintCloud(r); return r};
+async function showInvite(){
+  const r=await cloudCall('invite',{group:gpick}); if(!r.invite) return;
+  ginvite=r.invite.link; $('cqr').src=r.invite.qr; $('cqrbox').hidden=false; $('cqrbox').scrollIntoView({block:'nearest'});
+}
 $('cloud').onclick=async()=>{await cloudCall(''); $('cdlg').showModal(); clearInterval(cloudTimer); cloudTimer=setInterval(async()=>{if(!$('cdlg').open){clearInterval(cloudTimer);return} if(cloudState.work&&cloudState.work.running) await cloudCall('')},1000)};
-$('clogin').onsubmit=async e=>{e.preventDefault(); $('cgo').disabled=true; $('cgo').textContent='Logging in...';
-  try{await cloudCall('login',{user:$('cuser').value,password:$('cpass').value})}catch(x){$('cerr').textContent='Could not log in'}
-  $('cpass').value=''; $('cgo').disabled=false; $('cgo').textContent='Log in'};
+let signing=false;
+const loginMode=on=>{signing=on; $('cpass2').hidden=$('cnote').hidden=!on; $('cerr').textContent='';
+  $('cgo').textContent=on?'Create account':'Log in'; $('cswap').textContent=on?'I already have an account':'Create a new account'};
+$('cswap').onclick=()=>loginMode(!signing);
+$('clogin').onsubmit=async e=>{e.preventDefault();
+  if(signing&&$('cpass').value!==$('cpass2').value){$('cerr').textContent='The two passwords are not the same'; return}
+  $('cgo').disabled=true; $('cgo').textContent='Please wait...';
+  let ok=false;
+  try{const r=await cloudCall(signing?'signup':'login',{user:$('cuser').value,password:$('cpass').value}); ok=!!r.user}catch(x){$('cerr').textContent='Could not reach the server'}
+  $('cgo').disabled=false; $('cgo').textContent=signing?'Create account':'Log in';
+  if(ok){$('cpass').value=$('cpass2').value=''; const note=$('cerr').textContent; loginMode(false); $('cerr').textContent=note}};
+$('cnew').onclick=()=>{making=true; paintCloud(cloudState); $('cname').focus()};
+$('cmake').onclick=async()=>{$('cmake').disabled=true;
+  const r=await cloudCall('create',{name:$('cname').value,me:$('cme').value,days:$('cdays').value});
+  $('cmake').disabled=false;
+  if(r.made){gpick=r.made; making=false; $('cname').value=''; paintCloud(cloudState); await showInvite()}};
+$('cpick').onclick=()=>$('cfiles').click();
+$('cfiles').onchange=async()=>{const list=[...$('cfiles').files], group=gpick; $('cfiles').value=''; if(!list.length) return;
+  if(!confirm('Upload '+list.length+' file(s) to this group? Everyone allowed in the group can see photos; every member can see videos.')) return;
+  $('cerr').textContent=''; $('cpick').disabled=true;
+  const read=f=>new Promise((ok,no)=>{const fr=new FileReader(); fr.onload=()=>ok(fr.result.split(',')[1]||''); fr.onerror=no; fr.readAsDataURL(f)});
+  const step=4*1024*1024;
+  try{
+    for(let i=0;i<list.length;i++){
+      for(let at=0;at<list[i].size;at+=step){
+        $('cmsg').textContent='Preparing '+(i+1)+' / '+list.length;
+        const r=await api('/api/cloud/stage',{data:await read(list[i].slice(at,at+step)),first:i===0&&at===0,new:at===0,name:list[i].name});
+        if(r.error){paintCloud(r); return}
+      }
+    }
+    await cloudCall('send',{group});
+  }catch(x){$('cerr').textContent='Could not read those files. Try again.'; $('cpick').disabled=false}};
+const gel=(tag,text)=>{const e=document.createElement(tag); if(text) e.textContent=text; return e};
+const gtick=(text,on,change)=>{const l=gel('label'), c=gel('input'); c.type='checkbox'; c.checked=!!on; c.onchange=()=>change(c.checked); l.append(c,text); return l};
+async function gmanage(what,more){await cloudCall(what,Object.assign({group:gpick},more)); if(what!=='delete') await gsettings()}
+async function gsettings(){
+  if(!$('cset').open||!gpick) return;
+  const r=await api('/api/cloud/info',{group:gpick}), box=$('csetbody');
+  if(!r.info){$('cerr').textContent=r.error||'Could not load settings'; return}
+  const s=r.info;
+  box.replaceChildren(gel('p',s.photos+' files, '+s.mb+' MB used'));
+  if(!s.admin){box.append(gel('p',s.canUpload?'You may add photos and videos.':'Only the admin can change settings.')); return}
+  [['shareAll','Everyone sees all photos'],['approval','I approve each new member (approve on the phone)'],['uploadByAll','Members may add photos and videos'],
+   ['allowDownload','Members may save'],['closed','Stop new people joining']].forEach(([k,t])=>box.append(gtick(t,s.settings[k],v=>gmanage('setting',{key:k,value:v}))));
+  box.append(gel('h3','Members ('+s.members.length+')'));
+  s.members.forEach(m=>{const row=gel('div'); row.className='drow'; const out=gel('button','Remove');
+    out.onclick=()=>{if(confirm('Remove '+m.name+' from the group?')) gmanage('remove',{member:m.id})};
+    row.append(gel('b',m.name+(m.status==='pending'?' (waiting)':'')),gtick('May add',m.canUpload,v=>gmanage('member',{member:m.id,value:v})),out); box.append(row)});
+  const row=gel('div'); row.className='drow'; const code=gel('button','New code (old invites stop)'), del=gel('button','Delete group');
+  code.onclick=()=>{$('cqrbox').hidden=true; gmanage('newcode')};
+  del.onclick=()=>{if(confirm('Delete this group for everyone? All its photos and videos on the server are removed. This cannot be undone.')) gmanage('delete')};
+  row.append(code,del); box.append(row);
+}
+$('cset').ontoggle=gsettings;
+$('cqrb').onclick=showInvite;
+$('ccopy').onclick=async()=>{try{await navigator.clipboard.writeText(ginvite); $('ccopy').textContent='Copied'}catch(e){prompt('Copy this link',ginvite)}};
 $('cup').onclick=()=>{const all=document.querySelector('[name=cwhat]:checked').value==='all', ids=all?null:shownIds();
   if(!all&&!ids.length){$('cerr').textContent='Open a person on the main screen first, or choose "Every photo".'; return}
-  if(confirm('Upload '+(all?S.total:ids.length)+' photos to this group? Everyone allowed in the group will be able to see them.')) cloudCall('upload',{group:$('cgroup').value,ids})};
-$('cdown').onclick=()=>cloudCall('download',{group:$('cgroup').value});
-$('cstop').onclick=()=>cloudCall('stop'); $('cout').onclick=()=>cloudCall('logout'); $('cclose').onclick=()=>$('cdlg').close();
+  if(confirm('Upload '+(all?S.total:ids.length)+' photos to this group? Everyone allowed in the group will be able to see them.')) cloudCall('upload',{group:gpick,ids})};
+$('cdown').onclick=()=>cloudCall('download',{group:gpick});
+$('cstop').onclick=()=>cloudCall('stop'); $('cout').onclick=()=>{$('cqrbox').hidden=true; ginvite=''; cloudCall('logout')}; $('cclose').onclick=()=>$('cdlg').close();
+</script>
+<style>#model{font:600 14px "Segoe UI",sans-serif;color:var(--ink);background:#2b2b2d;border:1px solid var(--line);border-radius:10px;padding:9px 8px;cursor:pointer}</style>
+<script>
+(async()=>{const r=await api('/api/model',{}); $('model').value=r.accurate?'1':'0'})();
+$('model').onchange=async()=>{const on=$('model').value==='1';
+  if(!confirm(on?'Use the accurate model? It is for non-commercial use and much slower. If it is not on this computer yet, about 290 MB is downloaded once. Sort your folder again afterwards.'
+                :'Go back to the fast model? Sort your folder again afterwards.')){$('model').value=on?'0':'1'; return}
+  $('model').disabled=true;
+  try{const r=await api('/api/model',{accurate:on}); $('model').value=r.accurate?'1':'0'; if(r.error) alert(r.error)}catch(e){alert('Could not change the model')}
+  $('model').disabled=false};
 </script>
 </body>
 </html>
