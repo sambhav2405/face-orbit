@@ -14,7 +14,13 @@ public sealed class Person { public string Name; public readonly HashSet<Shot> P
 public sealed class Library
 {
     static readonly string[] Types = { ".jpg", ".jpeg", ".png", ".bmp", ".jfif" };
-    public static readonly string DataDir = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FaceOrbit", "native");
+    #if STORE
+    public const string Product = "FaceOrbitStore";
+#else
+    public const string Product = "FaceOrbit";
+#endif
+    public static readonly string Root = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), Product);
+    public static readonly string DataDir = System.IO.Path.Combine(Root, "native");
     public string Folder { get; private set; }
     public List<Shot> Shots { get; private set; } = new();
     public List<Person> People { get; private set; } = new();
@@ -149,7 +155,7 @@ public sealed class Library
 /// <summary>Names the person typed, remembered for every folder (the same known.json the earlier app wrote).</summary>
 public static class KnownNames
 {
-    static string FilePath => System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FaceOrbit", "known.json");
+    static string FilePath => System.IO.Path.Combine(Library.Root, "known.json");
     static Dictionary<string, float[]> Load() { try { return JsonSerializer.Deserialize<Dictionary<string, float[]>>(File.ReadAllText(FilePath)); } catch { return new(); } }
     public static void Remember(string name, float[] centre)
     {

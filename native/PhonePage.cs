@@ -107,7 +107,15 @@ public sealed class PhonePage : ScrollViewer
         {
             if (cancel) return;
             string name = it.Name;
-            if ((bool)it.IsFolder) { if (!name.StartsWith(".")) Walk(it.GetFolder, Path.Combine(rel, name), a, b, into); continue; }
+            if ((bool)it.IsFolder)
+            {
+                if (name.StartsWith(".")) continue;
+                var where = Path.Combine(rel, name); int so = into.Count;
+                Dispatcher.BeginInvoke(() => status.Text = $"Looking in {where}…  {so} photos so far");
+                Walk(it.GetFolder, where, a, b, into); continue;
+            }
+            // many phones leave the ".jpg" out of the shown name; the file name property always has it
+            if (Path.GetExtension(name).Length is 0 or > 5) { try { name = (it.ExtendedProperty("System.FileName") as string) ?? name; } catch { } }
             if (!Types.Contains(Path.GetExtension(name).ToLowerInvariant())) continue;
             if (a != null || b != null)
             {
@@ -117,7 +125,7 @@ public sealed class PhonePage : ScrollViewer
                 if ((a != null && day < a) || (b != null && day > b)) continue;
             }
             into.Add(new Found((object)it, rel, name, (long)it.Size));
-            if (into.Count % 50 == 0) Dispatcher.BeginInvoke(() => status.Text = $"Looking… {into.Count} photos so far");
+            if (into.Count % 10 == 0) Dispatcher.BeginInvoke(() => status.Text = $"Looking… {into.Count} photos so far");
         }
     }
 

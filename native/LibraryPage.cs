@@ -75,6 +75,9 @@ public sealed class LibraryPage : Grid
         var strictLabel = Ui.Text("Strictness", mute: true); strictLabel.Margin = new Thickness(0, 0, 8, 0);
         var strictValue = Ui.Text("0.40", mute: true); strictValue.Margin = new Thickness(8, 0, 14, 0); strictValue.Width = 30;
         strict.ValueChanged += (_, e) => strictValue.Text = e.NewValue.ToString("0.00");
+        #if STORE
+        model.Visibility = Visibility.Collapsed;
+#endif
         var settings = Ui.Row(strictLabel, strict, strictValue, model, period, from, to);
         var top = new DockPanel(); DockPanel.SetDock(settings, Dock.Right); DockPanel.SetDock(brand, Dock.Left);
         top.Children.Add(settings); top.Children.Add(brand); top.Children.Add(title); title.VerticalAlignment = VerticalAlignment.Center;
@@ -87,8 +90,13 @@ public sealed class LibraryPage : Grid
         Entry("Best profile pictures (DP)", () => _ = Pictures(Features.Use.Dp));
         Entry("Status pictures 9:16", () => _ = Pictures(Features.Use.Status));
         Entry("Post pictures 4:5", () => _ = Pictures(Features.Use.Post));
+#if STORE
+        Entry("About Face Orbit", () => MessageBox.Show(owner, "Face Orbit 2.0\nMade by Sambhav Jain\njainsambhav877@gmail.com\nsambhav2405.github.io/apps\n\nFace models: YuNet (MIT, Shiqi Yu) and SFace (Apache-2.0, OpenCV Zoo). ONNX Runtime (MIT) and QRCoder (MIT) are open source. Photos stay on this computer.", "About"));
+        Entry("Privacy policy", () => Process.Start(new ProcessStartInfo("https://faceorbit-groups.jainsambhav877.workers.dev/privacy") { UseShellExecute = true }));
+#else
         Entry("Check for update", () => Process.Start(new ProcessStartInfo("https://github.com/sambhav2405/face-orbit/releases/latest") { UseShellExecute = true }));
         Entry("About Face Orbit", () => MessageBox.Show(owner, "Face Orbit 2.0\nMade by Sambhav Jain\njainsambhav877@gmail.com\nsambhav2405.github.io/apps\n\nFace models: InsightFace (non-commercial research use). ONNX Runtime and QRCoder are open source. Photos stay on this laptop.", "About"));
+#endif
         var more = Ui.Button("More  ▾", () => { }); more.Click += (_, _) => { menu.PlacementTarget = more; menu.IsOpen = true; };
         var tools = new WrapPanel();
         Border Sep() => new() { Width = 1, Height = 24, Background = Ui.Res("Line"), Margin = new Thickness(4, 0, 12, 0) };

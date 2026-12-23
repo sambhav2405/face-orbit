@@ -20,7 +20,7 @@ public sealed class Cloud
     public static readonly string[] Videos = { ".mp4", ".mov", ".m4v", ".3gp", ".webm", ".mkv" };
     static readonly HttpClient Web = new() { Timeout = TimeSpan.FromMinutes(5) };
     public JsonArray Groups { get; private set; } = new();
-    static string Data(string file) => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FaceOrbit", file);
+    static string Data(string file) => Path.Combine(Library.Root, file);
 
     // No sign-in: the groups this laptop knows are kept here, locked to this Windows account.
     public Cloud()
@@ -135,7 +135,7 @@ public sealed class Cloud
     public Task Approve(JsonNode g, string member, List<float[]> views)
     {
         var rounds = Rotation(Key(g));
-        var all = views.SelectMany(v => Numbers(rounds, v)).ToArray();
+        var all = views.SelectMany(v => Numbers(rounds, v, true)).ToArray();
         return Call(HttpMethod.Post, $"/v1/members/{member}/approve", new { emb = Convert.ToBase64String(all) }, Token(g));
     }
 
@@ -143,7 +143,7 @@ public sealed class Cloud
     {
         using var mac = new HMACSHA256(key);
         byte[] block = Array.Empty<byte>(); int used = 0, counter = 0;
-        int Next() { if (used == block.Length) { block = mac.ComputeHash(Encoding.ASCII.GetBytes($"face-rotation-{counter++}")); used = 0; } return block[used++]; }
+        int Next() { if (used == block.Length) { block = mac.ComputeHash(Encoding.ASCII.GetBytes($"{Label}-{counter++}")); used = 0; } return block[used++]; }
         var rounds = new List<(float[], int[])>();
         for (int r = 0; r < 3; r++)
         {
@@ -154,9 +154,20 @@ public sealed class Cloud
         }
         return rounds;
     }
-    static byte[] Numbers(List<(float[] Signs, int[] Order)> rounds, float[] emb)
+#if STORE
+    const string Label = "face-rotation-sface";          // never matched against the other models' numbers
+#else
+    const string Label = "face-rotation";
+#endif
+    static byte[] Numbers(List<(float[] Signs, int[] Order)> rounds, float[] emb, bool member)
     {
         var v = (float[])emb.Clone();
+#if STORE
+        // same trick as the phone's Play build: one spare value raises the server's 0.45 to SFace's equal, 0.53
+        const float c = 0.052f;
+        for (int i = 0; i < 512; i++) v[i] *= MathF.Sqrt(1 - c);
+        v[511] = (member ? 1 : -1) * MathF.Sqrt(c);
+#endif
         foreach (var (signs, order) in rounds)
         {
             var moved = new float[512]; for (int i = 0; i < 512; i++) moved[i] = v[order[i]] * signs[order[i]];
@@ -197,7 +208,7 @@ public sealed class Cloud
                         var h = Convert.ToHexString(HMACSHA256.HashData(key, File.ReadAllBytes(path))).ToLowerInvariant();
                         var pic = Images.Pixels(Images.Load(path, 1280));
                         List<string> faces;
-                        lock (engine) faces = engine.Detect(pic).Where(f => f.Score >= 0.5f && f.Width >= 0.03f * pic.W).Take(60).Select(f => Convert.ToBase64String(Numbers(rounds, engine.Embed(pic, f)))).ToList();
+                        lock (engine) faces = engine.Detect(pic).Where(f => f.Score >= 0.5f && f.Width >= 0.03f * pic.W).Take(60).Select(f => Convert.ToBase64String(Numbers(rounds, engine.Embed(pic, f), false))).ToList();
                         var m = JsonSerializer.SerializeToUtf8Bytes(new { hash = h, thumb = Convert.ToBase64String(Seal(key, Jpeg(Images.Load(path, 320), 70), "thumb")), faces });
                         return (h, m, Seal(key, Jpeg(Images.Load(path, 2048), 82), "photo"));
                     });

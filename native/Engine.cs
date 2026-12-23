@@ -51,15 +51,23 @@ public sealed class FaceEngine : IDisposable
     readonly InferenceSession det, rec;
     public FaceEngine(string folder, string recFile = null)
     {
-        var o = new Microsoft.ML.OnnxRuntime.SessionOptions { IntraOpNumThreads = Math.Clamp(Environment.ProcessorCount / 2, 2, 6) };
+        var o = new Microsoft.ML.OnnxRuntime.SessionOptions { IntraOpNumThreads = Math.Clamp(Environment.ProcessorCount / 2, 2, 6), LogSeverityLevel = OrtLoggingLevel.ORT_LOGGING_LEVEL_ERROR };
+#if STORE
+        det = new InferenceSession(Path.Combine(folder, "yunet.onnx"), o);
+        rec = new InferenceSession(Path.Combine(folder, "sface.onnx"), o);
+#else
         det = new InferenceSession(Path.Combine(folder, "det_500m.onnx"), o);
         rec = new InferenceSession(recFile ?? Path.Combine(folder, "w600k_mbf.onnx"), o);
+#endif
     }
 
     static float Ch(Picture p, int x, int y, int c) => p.Px[(y * p.W + x) * 4 + 2 - c];      // c: 0=R 1=G 2=B
 
     public List<Face> Detect(Picture img)
     {
+#if STORE
+        return DetectYuNet(img);
+#endif
         const int size = 640;
         float ratio = (float)img.H / img.W;
         int nh = ratio > 1 ? size : (int)(size * ratio), nw = ratio > 1 ? (int)(size / ratio) : size;
@@ -117,6 +125,58 @@ public sealed class FaceEngine : IDisposable
         return keep;
     }
 
+    /// <summary>YuNet: 640x640, B,G,R order, values 0..255, picture in the top-left corner.</summary>
+    List<Face> DetectYuNet(Picture img)
+    {
+        const int size = 640;
+        float scale = Math.Min((float)size / img.W, (float)size / img.H);
+        int nw = Math.Max(1, (int)(img.W * scale)), nh = Math.Max(1, (int)(img.H * scale));
+        float sx = (float)img.W / nw, sy = (float)img.H / nh;
+        var t = new DenseTensor<float>(new[] { 1, 3, size, size });
+        var blob = t.Buffer.Span;
+        for (int y = 0; y < nh; y++)
+        {
+            float fy = (y + .5f) * sy - .5f; int y0 = Math.Clamp((int)fy, 0, img.H - 1), y1 = Math.Min(y0 + 1, img.H - 1); float wy = Math.Clamp(fy - y0, 0f, 1f);
+            for (int x = 0; x < nw; x++)
+            {
+                float fx = (x + .5f) * sx - .5f; int x0 = Math.Clamp((int)fx, 0, img.W - 1), x1 = Math.Min(x0 + 1, img.W - 1); float wx = Math.Clamp(fx - x0, 0f, 1f);
+                for (int c = 0; c < 3; c++)
+                    blob[(2 - c) * size * size + y * size + x] = (Ch(img, x0, y0, c) * (1 - wx) + Ch(img, x1, y0, c) * wx) * (1 - wy) + (Ch(img, x0, y1, c) * (1 - wx) + Ch(img, x1, y1, c) * wx) * wy;
+            }
+        }
+        using var run = det.Run(new[] { NamedOnnxValue.CreateFromTensor(det.InputMetadata.Keys.First(), t) });
+        var outs = run.ToDictionary(r => r.Name, r => r.AsEnumerable<float>().ToArray());
+        var found = new List<Face>();
+        foreach (var stride in new[] { 8, 16, 32 })
+        {
+            float[] cls = outs[$"cls_{stride}"], obj = outs[$"obj_{stride}"], box = outs[$"bbox_{stride}"], kps = outs[$"kps_{stride}"];
+            int g = size / stride;
+            for (int row = 0; row < g; row++) for (int col = 0; col < g; col++)
+            {
+                int i = row * g + col;
+                float score = MathF.Sqrt(Math.Clamp(cls[i], 0f, 1f) * Math.Clamp(obj[i], 0f, 1f));
+                if (score < 0.8f) continue;
+                float cx = (col + box[i * 4]) * stride, cy = (row + box[i * 4 + 1]) * stride, w = MathF.Exp(box[i * 4 + 2]) * stride, h = MathF.Exp(box[i * 4 + 3]) * stride;
+                var f = new Face { X1 = (cx - w / 2) / scale, Y1 = (cy - h / 2) / scale, X2 = (cx + w / 2) / scale, Y2 = (cy + h / 2) / scale, Score = score };
+                for (int p = 0; p < 5; p++) { f.Kps[p * 2] = (kps[i * 10 + p * 2] + col) * stride / scale; f.Kps[p * 2 + 1] = (kps[i * 10 + p * 2 + 1] + row) * stride / scale; }
+                found.Add(f);
+            }
+        }
+        return Unique(found);
+    }
+
+    static List<Face> Unique(List<Face> found)
+    {
+        var keep = new List<Face>();
+        foreach (var f in found.OrderByDescending(f => f.Score))
+            if (keep.All(k =>
+            {
+                float w = Math.Max(0, Math.Min(f.X2, k.X2) - Math.Max(f.X1, k.X1) + 1), h = Math.Max(0, Math.Min(f.Y2, k.Y2) - Math.Max(f.Y1, k.Y1) + 1), inter = w * h;
+                return inter / ((f.X2 - f.X1 + 1) * (f.Y2 - f.Y1 + 1) + (k.X2 - k.X1 + 1) * (k.Y2 - k.Y1 + 1) - inter) <= 0.4f;
+            })) keep.Add(f);
+        return keep;
+    }
+
     static readonly float[] Template = { 38.2946f, 51.6963f, 73.5318f, 51.5014f, 56.0252f, 71.7366f, 41.5493f, 92.3655f, 70.7299f, 92.2041f };
 
     public float[] Embed(Picture img, Face face)
@@ -141,11 +201,17 @@ public sealed class FaceEngine : IDisposable
             for (int c = 0; c < 3; c++)
             {
                 float s = (At(x0, y0, c) * (1 - wx) + At(x0 + 1, y0, c) * wx) * (1 - wy) + (At(x0, y0 + 1, c) * (1 - wx) + At(x0 + 1, y0 + 1, c) * wx) * wy;
+#if STORE
+                blob[c * 112 * 112 + v * 112 + u] = s;                      // SFace takes 0..255
+#else
                 blob[c * 112 * 112 + v * 112 + u] = (s - 127.5f) / 127.5f;
+#endif
             }
         }
         using var run = rec.Run(new[] { NamedOnnxValue.CreateFromTensor(rec.InputMetadata.Keys.First(), t) });
-        return Vec.Normal(run.First().AsEnumerable<float>().ToArray());
+        var numbers = run.First().AsEnumerable<float>().ToArray();
+        if (numbers.Length < 512) Array.Resize(ref numbers, 512);     // SFace gives 128; zeros keep likeness unchanged
+        return Vec.Normal(numbers);
     }
 
     public void Dispose() { det.Dispose(); rec.Dispose(); }
@@ -154,5 +220,13 @@ public sealed class FaceEngine : IDisposable
 public static class Vec
 {
     public static float[] Normal(float[] v) { double s = 0; foreach (var x in v) s += x * x; var n = (float)Math.Max(Math.Sqrt(s), 1e-9); return v.Select(x => x / n).ToArray(); }
-    public static float Dot(float[] a, float[] b) { float s = 0; for (int i = 0; i < a.Length; i++) s += a[i] * b[i]; return s; }
+    public static float Dot(float[] a, float[] b)
+    {
+        float s = 0; for (int i = 0; i < a.Length; i++) s += a[i] * b[i];
+#if STORE
+        return (s - 0.1874f) / 0.7647f;        // SFace likeness on the scale the app's limits were set for (LFW)
+#else
+        return s;
+#endif
+    }
 }

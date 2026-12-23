@@ -22,6 +22,7 @@ function Walk($folder, $rel, $q) {
       if ($name.StartsWith('.')) { continue }
       Walk $it.GetFolder ($rel + $name + '/') $q
     } else {
+      if (-not [IO.Path]::GetExtension($name)) { try { $full = $it.ExtendedProperty('System.FileName'); if ($full) { $name = $full } } catch {} }
       $ext = [IO.Path]::GetExtension($name).ToLower()
       if ($q.exts -notcontains $ext) { continue }
       $d = $null

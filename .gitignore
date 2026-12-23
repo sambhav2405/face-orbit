@@ -11,3 +11,6 @@ native/Models/*.onnx
 native/bin/
 native/obj/
 native/app/
+native/ModelsStore/*.onnx
+native/store*/
+native/*.msix
