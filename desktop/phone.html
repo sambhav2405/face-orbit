@@ -36,6 +36,7 @@ button.primary{background:#ffb454;color:#241503;border-color:#ffb454}button:disa
   <div class="row"><button id="rfolder" class="primary">Choose photos folder</button><span class="mute" id="rfolderv">No folder chosen</span></div>
   <div class="styles" id="styles"></div>
   <div class="row"><select id="size"><option value="phone">Phone video 1080×1920 (Reels, Shorts, Status)</option><option value="phone4k">Phone video 4K (slower, sharpest)</option><option value="wide">Wide video 1920×1080 (YouTube, TV)</option><option value="wide4k">Wide video 4K (slower)</option><option value="square">Square 1080 (Instagram post)</option></select>
+    <label class="mute">Who <select id="who"><option value="">Everyone in the folder</option></select></label>
     <label class="mute">Photos <input type="number" id="count" min="8" max="40" value="24" style="width:70px"></label>
     <label class="mute">Year <input type="number" id="year" min="2000" max="2100" placeholder="auto" style="width:90px"></label></div>
   <div class="row"><button class="primary" id="rvideo" disabled>Make video</button><button id="rposter" disabled>Make poster only</button><button id="ropen">Open folder</button></div>
@@ -57,7 +58,7 @@ $('find').onclick=()=>post('find',{device:$('dev').value,...period()});
 $('copy').onclick=()=>post('copy'); $('pause').onclick=()=>post('pause'); $('stopc').onclick=()=>post('stop');
 $('dest').onclick=()=>post('dest'); $('opend').onclick=()=>post('open'); $('sort').onclick=async()=>{await post('sort'); location.href=u('/')};
 $('rfolder').onclick=async()=>{const r=await api('/api/rewind',{op:'folder'}); rfolder=r.folder||rfolder; $('rfolderv').textContent=rfolder||'No folder chosen'; $('rvideo').disabled=$('rposter').disabled=!rfolder};
-const make=kind=>api('/api/rewind',{op:'make',kind,style,size:$('size').value,count:+$('count').value,year:+$('year').value||0});
+const make=kind=>api('/api/rewind',{op:'make',kind,style,size:$('size').value,count:+$('count').value,year:+$('year').value||0,person:$('who').value});
 $('rvideo').onclick=()=>make('video'); $('rposter').onclick=()=>make('poster'); $('ropen').onclick=()=>api('/api/rewind',{op:'open'});
 const mb=n=>(n/1e6).toFixed(0)+' MB';
 async function tick(){
@@ -73,8 +74,10 @@ async function tick(){
     $('stopc').disabled=!running; $('sort').disabled=!(t&&t.finished&&(t.copied+t.skipped));
     if(!$('styles').children.length){for(const s of w.styles){const d=document.createElement('div'); d.className='style'+(s.key===style?' on':''); d.innerHTML='<b></b><span></span>'; d.firstChild.textContent=s.label; d.lastChild.textContent=s.note;
       d.onclick=()=>{style=s.key; [...$('styles').children].forEach(c=>c.classList.toggle('on',c===d))}; $('styles').append(d)}}
+    const who=$('who'), sig=JSON.stringify(r.people||[]);
+    if(who.dataset.sig!==sig){who.dataset.sig=sig; const was=who.value; who.length=1; for(const x of r.people||[]) who.add(new Option(x.name+' ('+x.count+')',x.id)); who.value=was; if(who.selectedIndex<0) who.selectedIndex=0}
     $('rmsg').textContent=w.msg; $('rfill').style.width=100*w.progress+'%';
-    $('rvideo').disabled=$('rposter').disabled=!rfolder||w.busy; $('rfolder').disabled=w.busy;
+    $('rvideo').disabled=$('rposter').disabled=!(rfolder||$('who').value)||w.busy; $('rfolder').disabled=w.busy;
     if(w.poster&&!posterSeen){posterSeen=true; $('poster').src=u('/rewind/poster')+'&n='+Date.now(); $('poster').style.display='block'}
     if(w.busy) posterSeen=false;
   }catch(e){}

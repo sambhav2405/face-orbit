@@ -104,8 +104,8 @@ class RewindJob:
             out += [os.path.join(root, n) for n in names if os.path.splitext(n)[1].lower() in exts]
         return out
 
-    def make(self, folder, kind, style, size, count, year, music=None):
-        if self.busy or not os.path.isdir(folder or ""):
+    def make(self, folder, kind, style, size, count, year, music=None, paths=None):
+        if self.busy or not (paths or os.path.isdir(folder or "")):
             self.msg = "Choose a folder with photos first."
             return
         self.busy, self.msg, self.progress, self.poster, self.video = True, "Choosing the best photos…", 0.0, None, None
@@ -114,7 +114,7 @@ class RewindJob:
 
         def work():
             try:
-                rw = rewind.Rewind(self.photos(folder), style, size, fps=30, year=year or None, count=count, music=music or None)
+                rw = rewind.Rewind(paths or self.photos(folder), style, size, fps=30, year=year or None, count=count, music=music or None)
                 self.poster = rw.poster(os.path.join(self.out_dir, f"Rewind_{style}_{stamp}.jpg"))
                 if kind == "video":
                     self.msg = "Making the video…"

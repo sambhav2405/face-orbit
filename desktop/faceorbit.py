@@ -50,7 +50,7 @@ import textsearch
 import phoneweb
 import base64
 
-VERSION = "2.0.1"
+VERSION = "2.0.2"
 EXTS = (".jpg", ".jpeg", ".png", ".webp", ".bmp", ".jfif")
 TOKEN = secrets.token_urlsafe(24)
 THUMBS = os.path.join(DATA, "thumbs")
@@ -656,7 +656,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send(200, f.read().replace("__TOKEN__", TOKEN).encode("utf-8"), "text/html; charset=utf-8")
             if u.path == "/api/phone":
                 phoneweb.PHONE.refresh()
-                return self.send(200, {"phone": phoneweb.PHONE.snapshot(), "rewind": phoneweb.REWIND.snapshot()})
+                people = [{"id": p["id"], "name": p["name"], "count": len(p["photos"])} for p in JOB.snapshot(0, -1).get("people", [])]
+                return self.send(200, {"phone": phoneweb.PHONE.snapshot(), "rewind": phoneweb.REWIND.snapshot(), "people": people})
             if u.path == "/rewind/poster" and phoneweb.REWIND.poster and os.path.exists(phoneweb.REWIND.poster):
                 with open(phoneweb.REWIND.poster, "rb") as f:
                     return self.send(200, f.read(), "image/jpeg")
@@ -735,8 +736,12 @@ class Handler(BaseHTTPRequestHandler):
                     if d and os.path.isdir(d): R.folder = os.path.normpath(d)
                     return self.send(200, {"folder": getattr(R, "folder", "")})
                 if op == "make":
+                    chosen = None
+                    if str(body.get("person") or "").isdigit():
+                        who = next((p for p in JOB.snapshot(0, -1).get("people", []) if p["id"] == int(body["person"])), None)
+                        chosen = JOB.paths(who["photos"]) if who else None
                     R.make(getattr(R, "folder", ""), body.get("kind", "video"), body.get("style", "film"), body.get("size", "phone"),
-                           int(body.get("count", 24)), int(body.get("year") or 0), body.get("music"))
+                           int(body.get("count", 24)), int(body.get("year") or 0), body.get("music"), paths=chosen)
                 if op == "open": system.open_path(R.out_dir)
                 return self.send(200, {"ok": True, "folder": getattr(R, "folder", "")})
             if u.path == "/api/open_folder":

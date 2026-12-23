@@ -110,6 +110,7 @@ button.wa{background:#25a862;color:#04210f}
 .ph:hover button,.ph button:focus-visible{opacity:1}
 #grid .none{grid-column:1/-1;color:var(--mute);padding:24px 4px}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+#gdlg h3{font-size:15px;margin:14px 0 4px}#gdlg p{color:#c9c3bb}#gdlg::backdrop{background:rgba(0,0,0,.65)}
 </style>
 </head>
 <body>
@@ -129,6 +130,7 @@ button.wa{background:#25a862;color:#04210f}
   <button id="drive" class="primary">Drive link</button>
   <button id="text" title="Search the words inside screenshots">Text search</button>
   <button id="cloud">Groups</button>
+  <button id="guide" title="How everything works">Guide</button>
   <button id="everyone" disabled title="One folder for each person">Folders for everyone</button>
   <button id="wifi" disabled>Wi-Fi share</button>
   <button id="me" disabled title="Take a selfie and see your own photos">Find me</button>
@@ -177,6 +179,17 @@ button.wa{background:#25a862;color:#04210f}
   <div class="side-share"><button id="wa" class="wa">WhatsApp</button><button id="zip">ZIP</button><button id="export" class="primary">Export folder</button></div>
 </aside>
 <div id="view"><img id="big" alt=""><div><button id="prev">Previous</button><button id="next">Next</button><button id="reveal">Show in Explorer</button><button id="vclose">Close</button></div></div>
+<dialog id="gdlg" style="max-width:640px;max-height:84vh;background:#1d1d1f;color:#f4f1ec;border:1px solid rgba(255,245,230,.12);border-radius:16px;padding:24px;margin:auto;line-height:1.55">
+  <h2>Setup guide</h2>
+  <h3>Sort your photos</h3><p>Press Choose folder, pick your photos, then start sorting. Tap a face group to see that person, and type a name at the top. Your originals are never changed.</p>
+  <h3>Select, save and share</h3><p>Open a person, click the photos you want (or Select all), then press Export folder, ZIP or WhatsApp.</p>
+  <h3>Year rewind</h3><p>Sort a folder first. Open Phone and rewind, choose Everyone or one person, pick a look, then Make video or Make poster.</p>
+  <h3>Groups</h3><p>Open Groups, make a group and add photos. Show the QR to a phone: Face Orbit, Groups, Join with invite. Approve the person if approval is on. Groups work over the internet.</p>
+  <h3>A group made on your phone</h3><p>On the phone open the group, three dots, Use on another phone or laptop. Paste that admin link here under Groups. Never give it to anyone else.</p>
+  <h3>Wi-Fi share</h3><p>For guests near you: press Wi-Fi share and let them scan. Both must be on the same Wi-Fi.</p>
+  <h3>Photos from a phone</h3><p>On Windows, use Phone and rewind with a USB cable and File transfer. On Mac or Linux, first copy the photos into a folder, then choose that folder.</p>
+  <form method="dialog" style="margin-top:14px"><button class="primary">Close</button></form>
+</dialog>
 <div id="toast" role="status"></div>
 <script>
 const T="__TOKEN__", $=id=>document.getElementById(id);
@@ -635,6 +648,7 @@ async function showInvite(){
   const r=await cloudCall('invite',{group:gpick}); if(!r.invite) return;
   ginvite=r.invite.link; $('cqr').src=r.invite.qr; $('cqrbox').hidden=false; $('cqrbox').scrollIntoView({block:'nearest'});
 }
+$('guide').onclick=()=>$('gdlg').showModal();
 $('cloud').onclick=async()=>{await cloudCall(''); $('cdlg').showModal(); clearInterval(cloudTimer); cloudTimer=setInterval(async()=>{if(!$('cdlg').open){clearInterval(cloudTimer);return} if(cloudState.work&&cloudState.work.running) await cloudCall('')},1000)};
 let signing=false;
 const loginMode=on=>{signing=on; $('cpass2').hidden=$('cnote').hidden=!on; $('cerr').textContent='';
