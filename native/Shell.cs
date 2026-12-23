@@ -15,53 +15,32 @@ public sealed class Shell : Window
     readonly ContentControl host = new() { Focusable = false };
     public readonly LibraryPage Library;
     PhonePage phone; RewindPage rewind; DrivePage drive; GroupsPage groups; TextPage text;
-    readonly List<RadioButton> nav = new();
+    Action<int> go;
 
     public Shell()
     {
-        Title = "Face Orbit"; Width = 1360; Height = 860; MinWidth = 1040; MinHeight = 660; WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        Title = "Face Orbit"; Width = 1360; Height = 860; WindowState = WindowState.Maximized; MinWidth = 1040; MinHeight = 660; WindowStartupLocation = WindowStartupLocation.CenterScreen;
         Background = Ui.Res("Bg"); Foreground = Ui.Res("Ink"); FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI"); UseLayoutRounding = true; AllowDrop = true;
         Icon = new BitmapImage(new Uri("pack://application:,,,/FaceOrbit.png"));
         SourceInitialized += (_, _) => { int on = 1; DwmSetWindowAttribute(new WindowInteropHelper(this).Handle, 20, ref on, 4); };
         Library = new LibraryPage(this);
 
-        var side = new StackPanel { Margin = new Thickness(14, 20, 14, 14) };
-        side.Children.Add(Ui.Row(new Image { Source = Icon, Width = 36, Height = 36, Margin = new Thickness(6, 0, 10, 0) }, Ui.Text("Face Orbit", 19, true)));
-        side.Children.Add(new Border { Height = 22 });
-        void Item(string glyph, string label, Func<UIElement> page)
+        var pages = new Func<UIElement>[] { () => Library, () => phone ??= new PhonePage(this), () => rewind ??= new RewindPage(this), () => drive ??= new DrivePage(this), () => groups ??= new GroupsPage(this), () => text ??= new TextPage(this) };
+        var back = Ui.Button("←  Back", () => Go(0)); back.HorizontalAlignment = HorizontalAlignment.Left; back.Margin = new Thickness(20, 12, 0, 0);
+        var frame = new DockPanel(); DockPanel.SetDock(back, Dock.Top); frame.Children.Add(back); frame.Children.Add(host);
+        go = at =>
         {
-            var icon = new TextBlock { Text = glyph, FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), FontSize = 16, Width = 28, VerticalAlignment = VerticalAlignment.Center };
-            var name = new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center };
-            var r = new RadioButton { Style = Ui.Style_("Nav"), GroupName = "nav" };
-            icon.SetBinding(TextBlock.ForegroundProperty, new System.Windows.Data.Binding("Foreground") { Source = r });
-            name.SetBinding(TextBlock.ForegroundProperty, new System.Windows.Data.Binding("Foreground") { Source = r });
-            r.Content = Ui.Row(icon, name);
-            r.Checked += (_, _) => { var p = page(); host.Content = p; Ui.FadeIn(p); };
-            nav.Add(r); side.Children.Add(r);
-        }
-        Item("\uE8B9", "Library", () => Library);
-        Item("\uE8EA", "From phone", () => phone ??= new PhonePage(this));
-        Item("\uE768", "Year rewind", () => rewind ??= new RewindPage(this));
-        Item("\uE753", "Drive link", () => drive ??= new DrivePage(this));
-        Item("\uE716", "Groups", () => groups ??= new GroupsPage(this));
-        Item("\uE721", "Text search", () => text ??= new TextPage(this));
-
-        var foot = Ui.Text("Everything is read on this laptop. Your photos are never changed.", 12, mute: true);
-        foot.Margin = new Thickness(20, 0, 20, 20);
-        var left = new DockPanel();
-        DockPanel.SetDock(foot, Dock.Bottom); left.Children.Add(foot); left.Children.Add(side);
-        var grid = new Grid();
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(232) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition());
-        grid.Children.Add(new Border { Background = Ui.Res("Panel"), BorderBrush = Ui.Res("Line"), BorderThickness = new Thickness(0, 0, 1, 0), Child = left });
-        Grid.SetColumn(host, 1); grid.Children.Add(host);
-        Content = grid;
-        nav[0].IsChecked = true;
+            back.Visibility = at == 0 ? Visibility.Collapsed : Visibility.Visible;
+            var page = pages[at](); host.Content = page; Ui.FadeIn(page);
+        };
+        Content = frame;
+        KeyDown += (_, e) => { if (e.Key == System.Windows.Input.Key.Escape) Go(0); };
+        Go(0);
         Drop += (_, e) => { if (e.Data.GetData(DataFormats.FileDrop) is string[] f && Directory.Exists(f[0])) { Go(0); Library.Open(f[0]); } };
         ContentRendered += async (_, _) => await FromCommandLine();
     }
 
-    public void Go(int page) => nav[page].IsChecked = true;
+    public void Go(int page) => go(page);
 
     /// <summary>A text box in the app's own style; `hint` is pre-filled and cleared on first click.</summary>
     public static TextBox Input(double width, string hint = "")
@@ -82,6 +61,7 @@ public sealed class Shell : Window
         if (page >= 0) Go(int.Parse(args[page + 1]));
         int test = args.IndexOf("--selftest");
         if (test >= 0) { await Library.SelfTest(args[test + 1]); Close(); return; }
+        if (args.Contains("--open")) { await Task.Delay(500); Library.OpenFirst(); }
         int at = args.IndexOf("--shot");
         if (at < 0) return;
         await Task.Delay(3500);

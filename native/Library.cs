@@ -57,6 +57,7 @@ public sealed class Library
     {
         var chosen = Shots.Where(s => (from == null || s.Taken.Date >= from) && (to == null || s.Taken.Date <= to)).ToList();
         int done = 0;
+        var people = new List<Person>();
         foreach (var shot in chosen)
         {
             if (stop.IsCancellationRequested) break;
@@ -66,40 +67,48 @@ public sealed class Library
                 try
                 {
                     var pic = Images.Pixels(Images.Load(shot.Path, 1280));
-                    foreach (var f in engine.Detect(pic).Where(f => f.Width >= pic.W * 0.025f))
-                    {
-                        shot.Faces.Add(engine.Embed(pic, f));
-                        shot.Boxes.Add(new[] { f.X1 / pic.W, f.Y1 / pic.H, f.X2 / pic.W, f.Y2 / pic.H, f.Score });
-                    }
+                    lock (engine)
+                        foreach (var f in engine.Detect(pic).Where(f => f.Width >= pic.W * 0.025f))
+                        {
+                            shot.Faces.Add(engine.Embed(pic, f));
+                            shot.Boxes.Add(new[] { f.X1 / pic.W, f.Y1 / pic.H, f.X2 / pic.W, f.Y2 / pic.H, f.Score });
+                        }
                 }
                 catch { /* an unreadable picture is skipped */ }
             }
+            var joined = Add(people, shot);
             progress(++done, chosen.Count);
+            Seen?.Invoke(shot, joined);
         }
         Directory.CreateDirectory(DataDir);
         File.WriteAllText(CacheFile, JsonSerializer.Serialize(Shots.Where(s => s.Faces != null).ToList()));
-        Group(chosen.Where(s => s.Faces != null));
+        Finish(people);
     }
 
-    void Group(IEnumerable<Shot> shots)
+    /// <summary>Told about every photo as it is read, with the people it went to (on the sorting thread).</summary>
+    public Action<Shot, Person[]> Seen;
+
+    Person[] Add(List<Person> people, Shot shot)
     {
-        var people = new List<Person>();
-        foreach (var shot in shots)
+        var used = new HashSet<Person>();
+        for (int i = 0; i < shot.Faces.Count; i++)
         {
-            var used = new HashSet<Person>();
-            for (int i = 0; i < shot.Faces.Count; i++)
-            {
-                var e = shot.Faces[i]; Person best = null; float s = Strictness;
-                foreach (var p in people) { if (used.Contains(p)) continue; var v = Vec.Dot(p.Centre, e); if (v > s) { s = v; best = p; } }
-                if (best == null) { best = new Person(); people.Add(best); }
-                for (int k = 0; k < 512; k++) best.Sum[k] += e[k];
-                best.Centre = Vec.Normal(best.Sum);
-                best.Photos.Add(shot); used.Add(best);
-                var box = shot.Boxes[i];
-                float weight = box[4] * Math.Min(box[2] - box[0], 0.4f);
-                if (weight > best.Best) { best.Best = weight; best.Cover = shot; best.CoverBox = box; }
-            }
+            var e = shot.Faces[i]; Person best = null; float s = Strictness;
+            foreach (var p in people) { if (used.Contains(p)) continue; var v = Vec.Dot(p.Centre, e); if (v > s) { s = v; best = p; } }
+            if (best == null) { best = new Person(); people.Add(best); }
+            for (int k = 0; k < 512; k++) best.Sum[k] += e[k];
+            best.Centre = Vec.Normal(best.Sum);
+            lock (best.Photos) best.Photos.Add(shot);
+            used.Add(best);
+            var box = shot.Boxes[i];
+            float weight = box[4] * Math.Min(box[2] - box[0], 0.4f);
+            if (weight > best.Best) { best.Best = weight; best.Cover = shot; best.CoverBox = box; }
         }
+        return used.ToArray();
+    }
+
+    void Finish(List<Person> people)
+    {
         // join groups of one person: very similar average faces that never appear together
         for (bool changed = true; changed;)
         {

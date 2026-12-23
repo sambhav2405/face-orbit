@@ -5,60 +5,81 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Shapes;
 using Microsoft.Win32;
 using Path = System.IO.Path;
 
 namespace FaceOrbit;
 
-/// <summary>Choose a folder, watch the photos orbit while they are read, then browse them by person.</summary>
-public sealed class LibraryPage : DockPanel
+/// <summary>The main screen, laid out like the earlier Face Orbit: tools on top, the orbit in the middle with a deck for
+/// each person, progress at the bottom, and a panel that slides in with a person's photos.</summary>
+public sealed class LibraryPage : Grid
 {
-    const int Tile = 176;
-    readonly Window owner;
+    const int Tile = 148;
+    readonly Shell owner;
     readonly Share share;
-    FaceEngine fast;
+    FaceEngine fast, engine;
     readonly Library library = new();
     readonly Orbit orbit = new();
-    FaceEngine engine;
     CancellationTokenSource sorting;
     readonly List<Person> picked = new();
     List<Shot> shown = new();
     int columns;
     string mode = "All";
 
-    readonly TextBlock title = Ui.Text("Your photos, sorted by who is in them", 24, true), sub = Ui.Text("Choose a folder, or drop one on the window.", 13, mute: true);
-    readonly ComboBox period = Ui.Combo(0, "Any time", "Last 30 days", "This year", "Last year", "Choose dates"), months = new() { MinWidth = 150 };
-    readonly DatePicker from = new() { Margin = new Thickness(0, 0, 6, 0), Width = 130 }, to = new() { Margin = new Thickness(0, 0, 8, 0), Width = 130 };
-    readonly Button choose, sort;
-    readonly ProgressBar bar = new() { Height = 4, Background = Ui.Res("Line"), Foreground = Ui.Res("Amber"), BorderThickness = new Thickness(0), Visibility = Visibility.Collapsed };
-    readonly Grid body = new();
-    readonly StackPanel hero = new() { VerticalAlignment = VerticalAlignment.Bottom, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 0, 0, 28) };
-    readonly DockPanel results = new() { Visibility = Visibility.Collapsed };
-    readonly StackPanel people = new() { Orientation = Orientation.Horizontal };
-    readonly TextBox name = new() { MinWidth = 180, FontSize = 20, FontWeight = FontWeights.SemiBold, Background = Brushes.Transparent, Foreground = Ui.Res("Ink"), CaretBrush = Ui.Res("Ink"), BorderThickness = new Thickness(0, 0, 0, 1), BorderBrush = Ui.Res("Line"), ToolTip = "Type a name and press Enter" };
+    static Brush Ion => new SolidColorBrush(Color.FromRgb(255, 226, 184));
+    readonly TextBlock title = Ui.Text("No folder chosen", 13, mute: true), sub = Ui.Text("Ready", 13);
+    readonly ComboBox period = Ui.Combo(0, "Any time", "Last 30 days", "This year", "Last year", "Choose dates"), months = new() { MinWidth = 140 };
+    readonly DatePicker from = new() { Width = 120, Margin = new Thickness(0, 0, 6, 0), Visibility = Visibility.Collapsed }, to = new() { Width = 120, Margin = new Thickness(0, 0, 8, 0), Visibility = Visibility.Collapsed };
+    readonly Slider strict = new() { Minimum = 0.30, Maximum = 0.55, Value = 0.40, Width = 120, TickFrequency = 0.01, IsSnapToTickEnabled = true, IsMoveToPointEnabled = true, VerticalAlignment = VerticalAlignment.Center };
+    readonly ComboBox model = Ui.Combo(0, "Fast", "Accurate");
+    readonly Button choose, sort, everyone, wifi, me, find, merge;
+    readonly StackPanel empty = new() { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 0, 0, 40) };
+    readonly StackPanel decks = new() { Orientation = Orientation.Horizontal };
+    readonly ScrollViewer deckScroll;
+    readonly Dictionary<Person, (FrameworkElement Card, FrameworkElement Stack, Image Face, TextBlock Name, TextBlock Count)> deck = new();
+    readonly Border drawer;
+    readonly TranslateTransform slide = new(520, 0);
+    readonly TextBox name = new() { FontSize = 19, FontWeight = FontWeights.SemiBold, Background = Brushes.Transparent, Foreground = Ui.Res("Ink"), CaretBrush = Ui.Res("Ink"), BorderThickness = new Thickness(0, 0, 0, 1), BorderBrush = Ui.Res("Line"), ToolTip = "Type a name and press Enter" };
     readonly TextBlock count = Ui.Text("", 13, mute: true);
-    readonly ListBox grid = new() { Background = Brushes.Transparent, BorderThickness = new Thickness(0), Margin = new Thickness(24, 0, 10, 10) };
-    readonly Button merge;
+    readonly WrapPanel chips = new();
+    readonly WrapPanel faceChips = new();
+    readonly ListBox grid = new() { Background = Brushes.Transparent, BorderThickness = new Thickness(0), Margin = new Thickness(12, 0, 4, 0) };
+    // footer
+    readonly List<(TextBlock Text, Border Line, string Label)> stages = new();
+    readonly ProgressBar bar = new() { Height = 8, Maximum = 1, Background = new SolidColorBrush(Color.FromArgb(20, 255, 255, 255)), BorderThickness = new Thickness(0), Foreground = new LinearGradientBrush(Color.FromRgb(255, 226, 184), Color.FromRgb(255, 180, 84), 0) };
+    readonly TextBlock statRead = Ui.Text("0 / 0", 22, true), statPeople = Ui.Text("0", 22, true), statSpeed = Ui.Text("–", 22, true), statLeft = Ui.Text("–", 22, true), nowName = Ui.Text("Waiting", 12, mute: true);
+    readonly StackPanel log = new() { VerticalAlignment = VerticalAlignment.Bottom };
+    readonly Image now = new() { Stretch = Stretch.UniformToFill };
 
-    public LibraryPage(Window window)
+    public LibraryPage(Shell window)
     {
         owner = window;
         share = new Share(() => library.People, Engine);
-        choose = Ui.Button("Choose folder", Choose);
-        sort = Ui.Button("Sort photos", () => { if (sorting != null) sorting.Cancel(); else _ = SortAsync(); }, true);
-        sort.IsEnabled = false; sort.MinWidth = 130;
-        from.Visibility = to.Visibility = Visibility.Collapsed;
-        period.SelectionChanged += (_, _) => from.Visibility = to.Visibility = period.SelectedIndex == 4 ? Visibility.Visible : Visibility.Collapsed;
+        RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        RowDefinitions.Add(new RowDefinition());
+        RowDefinitions.Add(new RowDefinition { Height = new GridLength(176) });
 
-        var head = new DockPanel { Margin = new Thickness(28, 22, 20, 14) };
-        strict = new Slider { Minimum = 0.30, Maximum = 0.55, Value = 0.40, Width = 90, TickFrequency = 0.01, IsSnapToTickEnabled = true, Margin = new Thickness(0, 0, 10, 0), ToolTip = "Strictness: higher keeps look-alikes apart, lower joins more photos into one person" };
-        model = Ui.Combo(0, "Fast", "Accurate"); model.MinWidth = 100; model.ToolTip = "Accurate finds people more reliably but is much slower";
+        // ---------------- header
+        choose = Ui.Button("Choose folder", Choose);
+        sort = Ui.Button("Sort photos", () => { if (sorting != null) sorting.Cancel(); else _ = SortAsync(); }, true); sort.MinWidth = 130; sort.IsEnabled = false;
+        everyone = Ui.Button("Folders for everyone", () => _ = Everyone()); wifi = Ui.Button("Wi-Fi share", ShareWifi); me = Ui.Button("Find me", () => _ = FindMe());
+        find = Ui.Button("Filter and share", () => Open_(null));
+        period.SelectionChanged += (_, _) => from.Visibility = to.Visibility = period.SelectedIndex == 4 ? Visibility.Visible : Visibility.Collapsed;
+        model.MinWidth = 100; model.ToolTip = "Accurate finds people more reliably but is much slower";
         model.SelectionChanged += (_, _) => _ = UseModel(model.SelectedIndex == 1);
+        strict.ToolTip = "Strictness: higher keeps look-alikes apart, lower joins more photos into one person";
+        var brand = Ui.Row(new Image { Source = owner.Icon, Width = 32, Height = 32, Margin = new Thickness(0, 0, 10, 0) }, Ui.Text("Face Orbit", 18, true));
+        title.Margin = new Thickness(18, 0, 0, 0); title.TextWrapping = TextWrapping.NoWrap; title.TextTrimming = TextTrimming.CharacterEllipsis;
+        var strictLabel = Ui.Text("Strictness", mute: true); strictLabel.Margin = new Thickness(0, 0, 8, 0);
+        var strictValue = Ui.Text("0.40", mute: true); strictValue.Margin = new Thickness(8, 0, 14, 0); strictValue.Width = 30;
+        strict.ValueChanged += (_, e) => strictValue.Text = e.NewValue.ToString("0.00");
+        var settings = Ui.Row(strictLabel, strict, strictValue, model, period, from, to);
+        var top = new DockPanel(); DockPanel.SetDock(settings, Dock.Right); DockPanel.SetDock(brand, Dock.Left);
+        top.Children.Add(settings); top.Children.Add(brand); top.Children.Add(title); title.VerticalAlignment = VerticalAlignment.Center;
         var menu = new ContextMenu();
         void Entry(string label, Action run) { var m = new MenuItem { Header = label, Foreground = Brushes.Black }; m.Click += (_, _) => run(); menu.Items.Add(m); }
-        Entry("Find me (selfie)", () => _ = FindMe());
-        Entry("Share over Wi-Fi…", ShareWifi);
         Entry("Copy photos for WhatsApp", ToClipboard);
         Entry("Make album PDF…", () => _ = Album());
         Entry("Make reel…", () => _ = Reel());
@@ -68,64 +89,122 @@ public sealed class LibraryPage : DockPanel
         Entry("Post pictures 4:5", () => _ = Pictures(Features.Use.Post));
         Entry("Check for update", () => Process.Start(new ProcessStartInfo("https://github.com/sambhav2405/face-orbit/releases/latest") { UseShellExecute = true }));
         Entry("About Face Orbit", () => MessageBox.Show(owner, "Face Orbit 2.0\nMade by Sambhav Jain\njainsambhav877@gmail.com\nsambhav2405.github.io/apps\n\nFace models: InsightFace (non-commercial research use). ONNX Runtime and QRCoder are open source. Photos stay on this laptop.", "About"));
-        var more = Ui.Button("More  ▾", () => { });
-        more.Click += (_, _) => { menu.PlacementTarget = more; menu.IsOpen = true; };
-        var actions = Ui.Row(model, strict, period, from, to, more, choose, sort);
-        actions.VerticalAlignment = VerticalAlignment.Center;
-        SetDock(actions, Dock.Right); head.Children.Add(actions);
-        head.Children.Add(new StackPanel { Children = { title, sub } });
-        SetDock(head, Dock.Top); Children.Add(head);
-        SetDock(bar, Dock.Top); Children.Add(bar);
+        var more = Ui.Button("More  ▾", () => { }); more.Click += (_, _) => { menu.PlacementTarget = more; menu.IsOpen = true; };
+        var tools = new WrapPanel();
+        Border Sep() => new() { Width = 1, Height = 24, Background = Ui.Res("Line"), Margin = new Thickness(4, 0, 12, 0) };
+        foreach (FrameworkElement e in new FrameworkElement[] { choose, Ui.Button("Phone", () => owner.Go(1)), Ui.Button("Year rewind", () => owner.Go(2)), Ui.Button("Drive link", () => owner.Go(3)), Sep(), Ui.Button("Text search", () => owner.Go(5)), Ui.Button("Groups", () => owner.Go(4)), Sep(), everyone, wifi, me, find, more })
+        { e.VerticalAlignment = VerticalAlignment.Center; if (e is Button) { e.Margin = new Thickness(0, 6, 8, 0); ((Button)e).Padding = new Thickness(14, 8, 14, 8); } tools.Children.Add(e); }
+        var toolRow = new DockPanel { Margin = new Thickness(0, 6, 0, 0) }; DockPanel.SetDock(sort, Dock.Right); sort.Margin = new Thickness(0, 6, 0, 0); sort.VerticalAlignment = VerticalAlignment.Top; toolRow.Children.Add(sort); toolRow.Children.Add(tools);
+        var header = new Border { Background = Ui.Res("Panel"), BorderBrush = Ui.Res("Line"), BorderThickness = new Thickness(0, 0, 0, 1), Padding = new Thickness(20, 12, 20, 12), Child = new StackPanel { Children = { top, toolRow } } };
+        Children.Add(header);
 
-        var big = Ui.Button("Choose a photo folder", Choose, true);
-        big.Padding = new Thickness(28, 14, 28, 14); big.FontSize = 15; big.Margin = new Thickness(0);
-        hero.Children.Add(big);
+        // ---------------- stage: orbit, empty state, decks
+        var stage = new Grid { ClipToBounds = true, Background = new RadialGradientBrush { Center = new Point(.5, .4), GradientOrigin = new Point(.5, .4), RadiusX = .7, RadiusY = .62, GradientStops = { new GradientStop(Color.FromRgb(42, 41, 39), 0), new GradientStop(Color.FromRgb(26, 26, 26), .45), new GradientStop(Color.FromRgb(16, 16, 17), 1) } } };
+        SetRow(stage, 1); Children.Add(stage);
+        stage.Children.Add(orbit);
+        var headline = Ui.Text("Your photos, sorted by who is in them", 32, true); headline.HorizontalAlignment = HorizontalAlignment.Center;
+        var lead = Ui.Text("Choose a folder. Everything is read on this laptop, and your original photos are never changed.", 14, mute: true); lead.HorizontalAlignment = HorizontalAlignment.Center; lead.Margin = new Thickness(0, 12, 0, 18);
+        var big = Ui.Button("Choose a photo folder", Choose, true); big.Padding = new Thickness(26, 14, 26, 14); big.FontSize = 15; big.HorizontalAlignment = HorizontalAlignment.Center; big.Margin = new Thickness(0);
+        empty.Children.Add(headline); empty.Children.Add(lead); empty.Children.Add(big);
+        stage.Children.Add(empty);
+        decks.HorizontalAlignment = HorizontalAlignment.Center;
+        deckScroll = new ScrollViewer { VerticalAlignment = VerticalAlignment.Bottom, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = decks, Padding = new Thickness(18, 10, 18, 4) };
+        deckScroll.PreviewMouseWheel += (_, e) => { deckScroll.ScrollToHorizontalOffset(deckScroll.HorizontalOffset - e.Delta); e.Handled = true; };
+        stage.Children.Add(deckScroll);
+        orbit.Target = p => deck.TryGetValue(p, out var x) && x.Stack.IsVisible ? Clamp(x.Stack.TranslatePoint(new Point(42, 42), orbit)) : null;
+        orbit.Landed = p => { if (deck.TryGetValue(p, out var x)) Bump(x.Stack); Refresh_(p); };
 
-        // people, filters, photos
-        var strip = new ScrollViewer { HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = people, Margin = new Thickness(22, 4, 14, 0) };
-        strip.PreviewMouseWheel += (_, e) => { strip.ScrollToHorizontalOffset(strip.HorizontalOffset - e.Delta); e.Handled = true; };
-        SetDock(strip, Dock.Top); results.Children.Add(strip);
-        merge = Ui.Button("Merge people", Merge);
-        merge.ToolTip = "Ctrl+click two or more faces first";
-        var tools = Ui.Row(merge, Ui.Button("Copy to folder", () => _ = Export()), Ui.Button("ZIP", () => _ = Zip()), Ui.Button("Folders for everyone", () => _ = Everyone(), true));
-        var line = new DockPanel { Margin = new Thickness(30, 10, 14, 8), LastChildFill = false };
-        SetDock(tools, Dock.Right); line.Children.Add(tools);
-        count.Margin = new Thickness(14, 0, 0, 0);
-        line.Children.Add(Ui.Row(name, count));
-        SetDock(line, Dock.Top); results.Children.Add(line);
-        var filters = new DockPanel { Margin = new Thickness(30, 0, 22, 12), LastChildFill = false };
-        var chips = new StackPanel { Orientation = Orientation.Horizontal };
+        // ---------------- drawer
+        var side = new DockPanel();
+        var head = new DockPanel { Margin = new Thickness(16, 14, 12, 8) };
+        var close = Ui.Button("✕", Close_); close.Padding = new Thickness(12, 7, 12, 7); DockPanel.SetDock(close, Dock.Right); head.Children.Add(close); head.Children.Add(name);
+        DockPanel.SetDock(head, Dock.Top); side.Children.Add(head);
+        var faceScroll = new ScrollViewer { HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = faceRow, Margin = new Thickness(14, 0, 10, 8) };
+        DockPanel.SetDock(faceScroll, Dock.Top); side.Children.Add(faceScroll);
         foreach (var m in new[] { "All", "Single", "Together", "Group", "Best", "Similar" })
         {
-            var chip = new RadioButton { Content = m, Style = Ui.Style_("Chip"), GroupName = "mode", IsChecked = m == "All" };
+            var chip = new RadioButton { Content = m, Style = Ui.Style_("Chip"), GroupName = "mode", IsChecked = m == "All", Margin = new Thickness(0, 0, 6, 6) };
             chip.ToolTip = m switch { "Single" => "Only that person in the photo", "Together" => "All chosen people in one photo", "Group" => "Three or more faces", "Best" => "The 20 clearest photos", "Similar" => "Near-identical shots, such as bursts", _ => "Every photo of the chosen people" };
             chip.Checked += (_, _) => { mode = m; Apply(); };
             chips.Children.Add(chip);
         }
-        search.ToolTip = "Search: a name, single, together, group, best  /  अकेली, साथ, ग्रुप, बेस्ट";
-        search.GotFocus += (_, _) => { if (search.Text == SearchHint) search.Text = ""; };
-        search.TextChanged += (_, _) => Find();
-        chips.Children.Add(search);
-        filters.Children.Add(chips);
-        SetDock(months, Dock.Right); filters.Children.Add(months);
-        SetDock(filters, Dock.Top); results.Children.Add(filters);
+        chips.Margin = new Thickness(16, 0, 10, 4); DockPanel.SetDock(chips, Dock.Top); side.Children.Add(chips);
+        search.ToolTip = "Search: a name, single, together, group, best  /  अकेली, साथ, ग्रुप, बेस्ट"; search.Margin = new Thickness(16, 0, 16, 8);
+        search.GotFocus += (_, _) => { if (search.Text == SearchHint) search.Text = ""; }; search.TextChanged += (_, _) => Find();
+        DockPanel.SetDock(search, Dock.Top); side.Children.Add(search);
+        var line = new DockPanel { Margin = new Thickness(16, 0, 16, 8), LastChildFill = false };
+        merge = Ui.Button("Merge people", Merge); merge.Padding = new Thickness(11, 7, 11, 7); merge.Visibility = Visibility.Collapsed;
+        var right = Ui.Row(merge, months); DockPanel.SetDock(right, Dock.Right); line.Children.Add(right); line.Children.Add(count); count.VerticalAlignment = VerticalAlignment.Center;
+        DockPanel.SetDock(line, Dock.Top); side.Children.Add(line);
         months.SelectionChanged += (_, _) => Apply();
-        ScrollViewer.SetHorizontalScrollBarVisibility(grid, ScrollBarVisibility.Disabled);
-        VirtualizingPanel.SetScrollUnit(grid, ScrollUnit.Pixel);
+        var wa = Ui.Button("WhatsApp", ToClipboard); wa.Background = new SolidColorBrush(Color.FromRgb(37, 168, 98)); wa.Foreground = new SolidColorBrush(Color.FromRgb(4, 33, 15));
+        var shareRow = new System.Windows.Controls.Primitives.UniformGrid { Columns = 3, Margin = new Thickness(16, 10, 8, 14) };
+        foreach (var b in new[] { wa, Ui.Button("ZIP", () => _ = Zip()), Ui.Button("Export folder", () => _ = Export(), true) }) shareRow.Children.Add(b);
+        DockPanel.SetDock(shareRow, Dock.Bottom); side.Children.Add(shareRow);
+        ScrollViewer.SetHorizontalScrollBarVisibility(grid, ScrollBarVisibility.Disabled); VirtualizingPanel.SetScrollUnit(grid, ScrollUnit.Pixel);
         var container = new Style(typeof(ListBoxItem));
-        var template = new ControlTemplate(typeof(ListBoxItem)) { VisualTree = new FrameworkElementFactory(typeof(ContentPresenter)) };
-        container.Setters.Add(new Setter(Control.TemplateProperty, template));
+        container.Setters.Add(new Setter(Control.TemplateProperty, new ControlTemplate(typeof(ListBoxItem)) { VisualTree = new FrameworkElementFactory(typeof(ContentPresenter)) }));
         container.Setters.Add(new Setter(UIElement.FocusableProperty, false));
-        grid.ItemContainerStyle = container;
-        grid.SizeChanged += (_, _) => Layout_(false);
-        results.Children.Add(grid);
-
+        grid.ItemContainerStyle = container; grid.SizeChanged += (_, _) => Layout_(false);
+        side.Children.Add(grid);
+        drawer = new Border { Width = 500, HorizontalAlignment = HorizontalAlignment.Right, Background = new SolidColorBrush(Color.FromRgb(29, 29, 31)), BorderBrush = Ui.Res("Line"), BorderThickness = new Thickness(1, 0, 0, 0), RenderTransform = slide, Child = side, Visibility = Visibility.Hidden };
+        SetRow(drawer, 1); SetRowSpan(drawer, 2); Panel.SetZIndex(drawer, 5); Children.Add(drawer);
         name.KeyDown += (_, e) => { if (e.Key == Key.Enter) { Rename(); Keyboard.ClearFocus(); } };
         name.LostFocus += (_, _) => Rename();
-        body.Children.Add(orbit); body.Children.Add(hero); body.Children.Add(results);
-        Children.Add(body);
+
+        // ---------------- footer
+        var foot = new Grid { Margin = new Thickness(22, 14, 22, 12) };
+        foot.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.5, GridUnitType.Star) });
+        foot.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(24) });
+        foot.ColumnDefinitions.Add(new ColumnDefinition());
+        foot.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(24) });
+        foot.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(150) });
+        var stageRow = new System.Windows.Controls.Primitives.UniformGrid { Rows = 1, Margin = new Thickness(0, 0, 0, 14) };
+        foreach (var label in new[] { "Find photos", "Load models", "Read faces", "Group people" })
+        {
+            var text = Ui.Text(label, 13, mute: true); var edge = new Border { BorderThickness = new Thickness(0, 3, 0, 0), BorderBrush = Ui.Res("Line"), Padding = new Thickness(0, 8, 0, 0), Margin = new Thickness(0, 0, 8, 0), Child = text };
+            stages.Add((text, edge, label)); stageRow.Children.Add(edge);
+        }
+        var stats = Ui.Row(); stats.Margin = new Thickness(0, 12, 0, 0);
+        foreach (var (value, label) in new[] { (statRead, "photos read"), (statPeople, "people"), (statSpeed, "photos per second"), (statLeft, "time left") })
+            stats.Children.Add(new StackPanel { Margin = new Thickness(0, 0, 30, 0), Children = { value, Ui.Text(label, 12, mute: true) } });
+        foot.Children.Add(new StackPanel { Children = { stageRow, bar, stats } });
+        var logs = new Grid { ClipToBounds = true }; var both = new StackPanel { VerticalAlignment = VerticalAlignment.Bottom, Children = { log, sub } }; logs.Children.Add(both);
+        SetColumn(logs, 2); foot.Children.Add(logs);
+        var frame = new Border { Width = 112, Height = 112, CornerRadius = new CornerRadius(16), Background = new SolidColorBrush(Color.FromArgb(13, 255, 255, 255)), HorizontalAlignment = HorizontalAlignment.Center };
+        var holder = new Grid(); holder.Children.Add(now); now.Clip = new RectangleGeometry(new Rect(0, 0, 112, 112), 16, 16); frame.Child = holder;
+        nowName.HorizontalAlignment = HorizontalAlignment.Center; nowName.TextTrimming = TextTrimming.CharacterEllipsis; nowName.TextWrapping = TextWrapping.NoWrap; nowName.MaxWidth = 150; nowName.Margin = new Thickness(0, 8, 0, 0);
+        var nowPanel = new StackPanel { Children = { frame, nowName } }; SetColumn(nowPanel, 4); foot.Children.Add(nowPanel);
+        var footer = new Border { Background = Ui.Res("Panel"), BorderBrush = Ui.Res("Line"), BorderThickness = new Thickness(0, 1, 0, 0), Child = foot };
+        SetRow(footer, 2); Children.Add(footer);
+        Enable();
     }
 
+    // ---------------------------------------------------------------- small helpers
+    Point? Clamp(Point p) => new Point(Math.Clamp(p.X, 30, Math.Max(31, orbit.ActualWidth - 30)), p.Y);
+    static void Bump(FrameworkElement e)
+    {
+        var s = new ScaleTransform(1, 1); e.RenderTransform = s; e.RenderTransformOrigin = new Point(.5, .5);
+        var a = new DoubleAnimation(1.13, 1, TimeSpan.FromMilliseconds(260)) { EasingFunction = new CubicEase() };
+        s.BeginAnimation(ScaleTransform.ScaleXProperty, a); s.BeginAnimation(ScaleTransform.ScaleYProperty, a);
+    }
+    void Log(string text)
+    {
+        var line = Ui.Text($"{DateTime.Now:HH:mm:ss}   {text}", 12.5, mute: true); line.TextWrapping = TextWrapping.NoWrap; line.TextTrimming = TextTrimming.CharacterEllipsis;
+        log.Children.Add(line); while (log.Children.Count > 5) log.Children.RemoveAt(0);
+    }
+    void Stage(int at, bool finished = false)
+    {
+        for (int i = 0; i < stages.Count; i++)
+        {
+            var (text, edge, label) = stages[i]; bool ok = i < at || (finished && i == at);
+            edge.BorderBrush = ok ? Ui.Res("Amber") : i == at ? Ion : Ui.Res("Line");
+            text.Text = label + (ok ? "  ✓" : ""); text.Foreground = i <= at ? Ui.Res("Ink") : Ui.Res("Mute");
+        }
+    }
+    void Enable() { bool some = library.People.Count > 0 && sorting == null; everyone.IsEnabled = wifi.IsEnabled = me.IsEnabled = find.IsEnabled = some; }
+
+    // ---------------------------------------------------------------- folder and sorting
     void Choose()
     {
         var dialog = new OpenFolderDialog { Title = "Choose your photo folder" };
@@ -137,100 +216,156 @@ public sealed class LibraryPage : DockPanel
         if (sorting != null) return;
         try { library.Open(folder); }
         catch (Exception ex) { MessageBox.Show(owner, ex.Message, "Face Orbit"); return; }
-        title.Text = Path.GetFileName(folder.TrimEnd('\\')) is { Length: > 0 } n ? n : folder;
-        sub.Text = $"{library.Shots.Count} photos  ·  {folder}";
-        sort.IsEnabled = library.Shots.Count > 0;
-        results.Visibility = Visibility.Collapsed; hero.Visibility = Visibility.Collapsed; orbit.Visibility = Visibility.Visible;
-        orbit.Clear();
-        _ = FillOrbit(library.Shots.Take(60).Select(s => s.Path).ToList());
+        title.Text = folder; sort.IsEnabled = library.Shots.Count > 0;
+        deck.Clear(); decks.Children.Clear(); Close_(); empty.Visibility = library.Shots.Count > 0 ? Visibility.Collapsed : Visibility.Visible;
+        orbit.Load(library.Shots.Select(s => s.Path).ToList());
+        statRead.Text = $"0 / {library.Shots.Count}"; statPeople.Text = "0"; statSpeed.Text = statLeft.Text = "–"; bar.Value = 0; Stage(0, true);
+        Log($"Found {library.Shots.Count} photos"); sub.Text = "Press Sort photos"; Enable();
     }
-
-    async Task FillOrbit(List<string> paths) { foreach (var p in paths) orbit.Add(await Ui.Thumb(p, 160)); }
 
     (DateTime?, DateTime?) Range()
     {
         var today = DateTime.Today;
-        return period.SelectedIndex switch
-        {
-            1 => (today.AddDays(-30), today),
-            2 => (new DateTime(today.Year, 1, 1), today),
-            3 => (new DateTime(today.Year - 1, 1, 1), new DateTime(today.Year - 1, 12, 31)),
-            4 => (from.SelectedDate, to.SelectedDate),
-            _ => (null, null),
-        };
+        return period.SelectedIndex switch { 1 => (today.AddDays(-30), today), 2 => (new DateTime(today.Year, 1, 1), today), 3 => (new DateTime(today.Year - 1, 1, 1), new DateTime(today.Year - 1, 12, 31)), 4 => (from.SelectedDate, to.SelectedDate), _ => (null, null) };
     }
 
     public async Task SortAsync()
     {
         if (sorting != null) return;
         sorting = new CancellationTokenSource();
-        sort.Content = "Stop"; choose.IsEnabled = false; bar.Visibility = Visibility.Visible; bar.Value = 0;
-        results.Visibility = Visibility.Collapsed; orbit.Visibility = Visibility.Visible; hero.Visibility = Visibility.Collapsed;
-        sub.Text = "Getting ready…";
-        var (a, b) = Range();
-        IProgress<(int, int)> report = new Progress<(int, int)>(p => { bar.Maximum = p.Item2; bar.Value = p.Item1; sub.Text = $"Reading faces  {p.Item1} of {p.Item2}"; });
-        var token = sorting.Token;
-        var strictness = (float)strict.Value;
+        sort.Content = "Stop"; choose.IsEnabled = false; Close_(); deck.Clear(); decks.Children.Clear(); library.People.Clear(); Enable();
+        orbit.Load(library.Shots.Select(s => s.Path).ToList()); orbit.Busy = true; Stage(1); sub.Text = "Loading the face models…";
+        var (a, b) = Range(); var token = sorting.Token; var strictness = (float)strict.Value;
+        var clock = new Stopwatch(); int total = 0;
+        IProgress<(int Done, int Total)> report = new Progress<(int Done, int Total)>(p =>
+        {
+            total = p.Total; if (!clock.IsRunning) clock.Start();
+            bar.Value = p.Done / (double)Math.Max(1, p.Total); statRead.Text = $"{p.Done} / {p.Total}";
+            double speed = p.Done / Math.Max(0.5, clock.Elapsed.TotalSeconds); statSpeed.Text = speed.ToString("0.0");
+            statLeft.Text = p.Done < p.Total && speed > 0 ? TimeSpan.FromSeconds((p.Total - p.Done) / speed).ToString(@"m\:ss") : "0:00";
+            sub.Text = $"{p.Done} of {p.Total} photos read";
+        });
+        int shownAt = 0;
+        IProgress<(Shot Shot, Person[] To)> seen = new Progress<(Shot Shot, Person[] To)>(x =>
+        {
+            foreach (var p in x.To) AddDeck(p);
+            statPeople.Text = deck.Count.ToString(); orbit.Fly(x.Shot, x.To);
+            if (Environment.TickCount - shownAt > 250) { shownAt = Environment.TickCount; _ = ShowNow(x.Shot.Path); }
+        });
         try
         {
             await Task.Run(() =>
             {
-                Engine();
+                var e = Engine();
+                library.Strictness = strictness; library.Seen = (s, to) => seen.Report((s, to));
+                Dispatcher.BeginInvoke(() => { Stage(2); Log("Reading faces"); });
                 int last = Environment.TickCount;
-                library.Strictness = strictness;
-                library.Sort(engine, a, b, (d, n) => { if (d == n || Environment.TickCount - last > 100) { last = Environment.TickCount; report.Report((d, n)); } }, token);
+                library.Sort(e, a, b, (d, n) => { if (d == n || Environment.TickCount - last > 100) { last = Environment.TickCount; report.Report((d, n)); } }, token);
             });
-            ShowPeople();
-            sub.Text = $"{library.People.Count} people" + (token.IsCancellationRequested ? "  ·  stopped early" : "  ·  Ctrl+click faces to see them together");
+            Stage(3);
+            while (orbit.Flying && !token.IsCancellationRequested) await Task.Delay(150);     // let the last photos land
+            ShowPeople(); Stage(3, true); statPeople.Text = library.People.Count.ToString();
+            sub.Text = library.People.Count == 0 ? "No faces found in these photos." : $"{library.People.Count} people found" + (token.IsCancellationRequested ? " (stopped early)" : ". Click a face to see their photos.");
+
         }
         catch (Exception ex) { sub.Text = "Could not sort"; MessageBox.Show(owner, ex.Message, "Face Orbit"); }
-        finally { sorting.Dispose(); sorting = null; sort.Content = "Sort photos"; choose.IsEnabled = true; bar.Visibility = Visibility.Collapsed; }
+        finally { orbit.Busy = false; library.Seen = null; sorting.Dispose(); sorting = null; sort.Content = "Sort photos"; choose.IsEnabled = true; Enable(); }
+    }
+
+    async Task ShowNow(string path) { var img = await Ui.Thumb(path, 240); if (img != null) { now.Source = img; nowName.Text = Path.GetFileName(path); } }
+
+    // ---------------------------------------------------------------- decks
+    void AddDeck(Person p)
+    {
+        if (deck.ContainsKey(p)) return;
+        var stack = new Grid { Width = 84, Height = 84, Margin = new Thickness(0, 0, 0, 8) };
+        foreach (var (angle, x, alpha) in new[] { (-9.0, -5.0, .55), (6.0, 4.0, .8) })
+            stack.Children.Add(new Border { CornerRadius = new CornerRadius(14), Background = new SolidColorBrush(Color.FromRgb(46, 45, 44)), Opacity = alpha, RenderTransformOrigin = new Point(.5, .5), RenderTransform = new TransformGroup { Children = { new RotateTransform(angle), new TranslateTransform(x, 1) } } });
+        var face = new Image { Stretch = Stretch.UniformToFill, Clip = new RectangleGeometry(new Rect(0, 0, 84, 84), 14, 14) };
+        stack.Children.Add(face);
+        var label = Ui.Text(p.Name ?? "…", 13, true); label.TextWrapping = TextWrapping.NoWrap; label.TextTrimming = TextTrimming.CharacterEllipsis; label.HorizontalAlignment = HorizontalAlignment.Center;
+        var n = Ui.Text("", 12); n.Foreground = Ui.Res("Amber"); n.HorizontalAlignment = HorizontalAlignment.Center;
+        var lift = new TranslateTransform();
+        var card = new StackPanel { Width = 104, Margin = new Thickness(9, 6, 9, 0), Cursor = Cursors.Hand, Background = Brushes.Transparent, RenderTransform = lift, Children = { stack, label, n } };
+        card.MouseEnter += (_, _) => lift.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(-4, TimeSpan.FromMilliseconds(150)));
+        card.MouseLeave += (_, _) => lift.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(0, TimeSpan.FromMilliseconds(150)));
+        card.MouseLeftButtonUp += (_, _) => { if (sorting == null) Open_(p); };
+        decks.Children.Add(card); deck[p] = (card, stack, face, label, n); Ui.FadeIn(card);
+        if (p.Cover != null) _ = Cover(p, face);
+        Refresh_(p);
+    }
+    async Task Cover(Person p, Image face) { var img = await Ui.Thumb(p.Cover.Path, 0, p.CoverBox); if (img != null) face.Source = img; }
+    void Refresh_(Person p)
+    {
+        if (!deck.TryGetValue(p, out var x)) return;
+        int n; lock (p.Photos) n = p.Photos.Count;
+        x.Count.Text = $"{n} photos"; x.Name.Text = p.Name ?? "New face";
+        if (x.Face.Source == null && p.Cover != null || n % 6 == 0) _ = Cover(p, x.Face);
     }
 
     void ShowPeople()
     {
-        people.Children.Clear(); picked.Clear();
-        if (library.People.Count == 0) { sub.Text = "No faces found in these photos."; return; }
-        orbit.Visibility = Visibility.Collapsed; results.Visibility = Visibility.Visible; Ui.FadeIn(results);
+        deck.Clear(); decks.Children.Clear(); faceRow.Children.Clear(); picked.Clear();
+        foreach (var p in library.People) AddDeck(p);
         foreach (var p in library.People)
         {
-            var face = new Ellipse { Width = 82, Height = 82, Fill = Ui.Res("Card"), StrokeThickness = 3, Stroke = Brushes.Transparent };
-            var label = Ui.Text(p.Name, 12.5, true); label.TextWrapping = TextWrapping.NoWrap; label.TextTrimming = TextTrimming.CharacterEllipsis; label.MaxWidth = 96; label.HorizontalAlignment = HorizontalAlignment.Center; label.Margin = new Thickness(0, 6, 0, 0);
-            var n = Ui.Text($"{p.Photos.Count}", 11, mute: true); n.HorizontalAlignment = HorizontalAlignment.Center;
-            var card = new StackPanel { Width = 104, Margin = new Thickness(4, 0, 4, 8), Cursor = Cursors.Hand, Background = Brushes.Transparent, Tag = p, Children = { face, label, n } };
-            card.MouseLeftButtonUp += (_, _) => Pick(p, Keyboard.Modifiers.HasFlag(ModifierKeys.Control));
-            people.Children.Add(card);
+            var dot = new Ellipse { Width = 50, Height = 50, StrokeThickness = 2.5, Stroke = Brushes.Transparent, Fill = Ui.Res("Card"), Margin = new Thickness(0, 0, 8, 0), Cursor = Cursors.Hand, Tag = p, ToolTip = p.Name };
+            dot.MouseLeftButtonUp += (_, _) => Pick(p, true);
+            faceRow.Children.Add(dot);
             var cover = p;
-            _ = Ui.Thumb(cover.Cover.Path, 0, cover.CoverBox).ContinueWith(t => { if (t.Result != null) face.Fill = new ImageBrush(t.Result) { Stretch = Stretch.UniformToFill }; }, TaskScheduler.FromCurrentSynchronizationContext());
+            _ = Ui.Thumb(cover.Cover.Path, 0, cover.CoverBox).ContinueWith(t => { if (t.Result != null) dot.Fill = new ImageBrush(t.Result) { Stretch = Stretch.UniformToFill }; }, TaskScheduler.FromCurrentSynchronizationContext());
         }
-        Pick(library.People[0], false);
+        Enable();
     }
 
+    // ---------------------------------------------------------------- drawer
+    public void OpenFirst() { if (library.People.Count > 0) Open_(library.People[0]); }
+    readonly StackPanel faceRow = new() { Orientation = Orientation.Horizontal };
+    void Open_(Person p)
+    {
+        if (library.People.Count == 0) return;
+        picked.Clear();
+        if (p != null) picked.Add(p);
+        drawer.Visibility = Visibility.Visible;
+        slide.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(0, TimeSpan.FromMilliseconds(280)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
+        Picked();
+    }
+    void Close_()
+    {
+        var a = new DoubleAnimation(520, TimeSpan.FromMilliseconds(220)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn } };
+        a.Completed += (_, _) => { if (slide.X >= 500) drawer.Visibility = Visibility.Hidden; };
+        slide.BeginAnimation(TranslateTransform.XProperty, a);
+    }
     void Pick(Person p, bool add)
     {
+        if (drawer.Visibility != Visibility.Visible) { Open_(p); return; }
         if (!add) { picked.Clear(); picked.Add(p); }
         else if (!picked.Remove(p)) picked.Add(p);
-        if (picked.Count == 0) picked.Add(p);
-        foreach (StackPanel card in people.Children) ((Ellipse)card.Children[0]).Stroke = picked.Contains((Person)card.Tag) ? Ui.Res("Amber") : Brushes.Transparent;
-        name.Text = picked.Count == 1 ? picked[0].Name : string.Join(" + ", picked.Select(x => x.Name));
+        Picked();
+    }
+    void Picked()
+    {
+        foreach (Ellipse dot in faceRow.Children) { bool on = picked.Contains((Person)dot.Tag); dot.Stroke = on ? Ui.Res("Amber") : Brushes.Transparent; dot.Opacity = on || picked.Count == 0 ? 1 : .6; }
+        name.Text = picked.Count == 0 ? "Everyone" : picked.Count == 1 ? picked[0].Name : $"{picked.Count} people";
         name.IsReadOnly = picked.Count != 1;
-        merge.IsEnabled = picked.Count > 1;
-        var keys = picked.SelectMany(x => x.Photos).Select(s => new DateTime(s.Taken.Year, s.Taken.Month, 1)).Distinct().OrderByDescending(d => d).ToList();
+        merge.Visibility = picked.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
+        var keys = Chosen().SelectMany(x => x.Photos).Select(s => new DateTime(s.Taken.Year, s.Taken.Month, 1)).Distinct().OrderByDescending(d => d).ToList();
         months.Items.Clear(); months.Items.Add("All months");
         foreach (var d in keys) months.Items.Add(d.ToString("MMMM yyyy"));
         months.SelectedIndex = 0;
         Apply();
     }
+    List<Person> Chosen() => picked.Count > 0 ? picked : library.People;
 
     async void Apply()
     {
-        if (picked.Count == 0) return;
+        if (library.People.Count == 0) return;
         var serial = ++applied;
-        IEnumerable<Shot> list = picked.SelectMany(p => p.Photos).Distinct();
+        IEnumerable<Shot> list = Chosen().SelectMany(p => p.Photos).Distinct();
         list = mode switch
         {
             "Single" => list.Where(s => s.Faces.Count == 1),
-            "Together" => list.Where(s => picked.All(p => p.Photos.Contains(s)) && s.Faces.Count > 1),
+            "Together" => picked.Count > 1 ? list.Where(s => picked.All(p => p.Photos.Contains(s))) : list.Where(s => s.Faces.Count > 1),
             "Group" => list.Where(s => s.Faces.Count >= 3),
             _ => list,
         };
@@ -250,7 +385,7 @@ public sealed class LibraryPage : DockPanel
 
     void Layout_(bool force)
     {
-        int n = Math.Max(1, (int)((grid.ActualWidth > 0 ? grid.ActualWidth - 24 : 900) / (Tile + 8)));
+        int n = Math.Max(1, (int)((grid.ActualWidth > 0 ? grid.ActualWidth - 16 : 470) / (Tile + 6)));
         if (!force && n == columns) return;
         columns = n;
         grid.ItemsSource = shown.Chunk(n).Select(Row).ToList();
@@ -262,31 +397,33 @@ public sealed class LibraryPage : DockPanel
         var row = new StackPanel { Orientation = Orientation.Horizontal };
         foreach (var s in shots)
         {
-            var box = new Border { Width = Tile, Height = Tile, Margin = new Thickness(4), CornerRadius = new CornerRadius(14), Background = Ui.Res("Card"), Cursor = Cursors.Hand, Tag = s, ToolTip = $"{Path.GetFileName(s.Path)}  ·  {s.Taken:d MMM yyyy}\nClick to open, right-click to show in folder", RenderTransformOrigin = new Point(.5, .5), RenderTransform = new ScaleTransform(1, 1) };
-            box.MouseEnter += (_, _) => Grow(box, 1.035);
+            var box = new Border { Width = Tile, Height = Tile, Margin = new Thickness(3), CornerRadius = new CornerRadius(10), Background = new SolidColorBrush(Color.FromRgb(38, 38, 40)), Cursor = Cursors.Hand, Tag = s, ToolTip = $"{Path.GetFileName(s.Path)}  ·  {s.Taken:d MMM yyyy}", RenderTransformOrigin = new Point(.5, .5), RenderTransform = new ScaleTransform(1, 1) };
+            box.MouseEnter += (_, _) => Grow(box, 1.04);
             box.MouseLeave += (_, _) => Grow(box, 1);
             box.MouseLeftButtonUp += (_, _) => View(shown.IndexOf(s));
             box.MouseRightButtonUp += (_, _) => Process.Start("explorer.exe", $"/select,\"{s.Path}\"");
             row.Children.Add(box);
         }
         bool loaded = false;
-        row.Loaded += async (_, _) =>                       // pictures are read only for rows that come on screen
+        row.Loaded += async (_, _) =>
         {
             if (loaded) return;
             loaded = true;
-            foreach (Border box in row.Children) { var img = await Ui.Thumb(((Shot)box.Tag).Path, 420); if (img != null) box.Background = new ImageBrush(img) { Stretch = Stretch.UniformToFill }; }
+            foreach (Border box in row.Children) { var img = await Ui.Thumb(((Shot)box.Tag).Path, 360); if (img != null) box.Background = new ImageBrush(img) { Stretch = Stretch.UniformToFill }; }
         };
         return row;
     }
-
-    static void Grow(Border b, double to) => ((ScaleTransform)b.RenderTransform).BeginAnimation(ScaleTransform.ScaleXProperty, new System.Windows.Media.Animation.DoubleAnimation(to, TimeSpan.FromMilliseconds(120))) ;
+    static void Grow(Border b, double to)
+    {
+        var s = (ScaleTransform)b.RenderTransform; var a = new DoubleAnimation(to, TimeSpan.FromMilliseconds(120));
+        s.BeginAnimation(ScaleTransform.ScaleXProperty, a); s.BeginAnimation(ScaleTransform.ScaleYProperty, a);
+    }
 
     void Rename()
     {
         var n = name.Text.Trim();
         if (picked.Count != 1 || n.Length == 0 || n == picked[0].Name) return;
-        library.Rename(picked[0], n);
-        foreach (StackPanel card in people.Children) if (card.Tag == picked[0]) ((TextBlock)card.Children[1]).Text = n;
+        library.Rename(picked[0], n); Refresh_(picked[0]);
     }
 
     void Merge()
@@ -295,7 +432,7 @@ public sealed class LibraryPage : DockPanel
         if (MessageBox.Show(owner, $"Join {picked.Count} people into one?", "Face Orbit", MessageBoxButton.YesNo) != MessageBoxResult.Yes) return;
         var keep = picked.OrderByDescending(p => p.Photos.Count).First();
         foreach (var other in picked.Where(p => p != keep).ToList()) library.Merge(keep, other);
-        ShowPeople();
+        ShowPeople(); Open_(keep);
     }
 
     static string Safe(string n) => string.Join("_", n.Split(Path.GetInvalidFileNameChars())).Trim(' ', '.');
@@ -356,8 +493,8 @@ public sealed class LibraryPage : DockPanel
     }
 
     // ---------------------------------------------------------------- models
-    readonly Slider strict; readonly ComboBox model;
-    readonly TextBox search = Shell.Input(230, SearchHint);
+    
+    readonly TextBox search = Shell.Input(double.NaN, SearchHint);
     const string SearchHint = "Search a name, single, together…";
     int applied;
     static string AccurateModel => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".insightface", "models", "buffalo_l", "w600k_r50.onnx");
@@ -414,7 +551,7 @@ public sealed class LibraryPage : DockPanel
         var named = library.People.Where(p => q.Length > 0 && q.Contains(p.Name.ToLowerInvariant())).ToList();
         if (named.Count == 0 && q.Length >= 2 && wanted == "All") named = library.People.Where(p => p.Name.ToLowerInvariant().Contains(q)).Take(1).ToList();
         if (named.Count > 0) { picked.Clear(); foreach (var p in named.Skip(1)) picked.Add(p); Pick(named[0], picked.Count > 0); }
-        foreach (var chip in ((StackPanel)search.Parent).Children.OfType<RadioButton>()) if ((string)chip.Content == wanted && (q.Length > 0 || wanted == "All")) chip.IsChecked = true;
+        foreach (var chip in chips.Children.OfType<RadioButton>()) if ((string)chip.Content == wanted && (q.Length > 0 || wanted == "All")) chip.IsChecked = true;
     }
 
     async Task FindMe()
@@ -545,7 +682,7 @@ public sealed class LibraryPage : DockPanel
             Ui.Button("Open", () => Process.Start(new ProcessStartInfo(list[at].Path) { UseShellExecute = true })),
             Ui.Button("Show in folder", () => Process.Start("explorer.exe", $"/select,\"{list[at].Path}\"")), Ui.Button("Close", () => w.Close()));
         bar_.HorizontalAlignment = HorizontalAlignment.Center; bar_.Margin = new Thickness(0, 0, 0, 20);
-        var panel = new DockPanel(); SetDock(bar_, Dock.Bottom); panel.Children.Add(bar_); panel.Children.Add(picture);
+        var panel = new DockPanel(); DockPanel.SetDock(bar_, Dock.Bottom); panel.Children.Add(bar_); panel.Children.Add(picture);
         w.Content = panel;
         w.KeyDown += (_, e) => { if (e.Key == Key.Escape) w.Close(); else if (e.Key == Key.Right) Show_(at + 1); else if (e.Key == Key.Left) Show_(at - 1); };
         Show_(at); w.ShowDialog();
