@@ -23,7 +23,7 @@ public sealed class GroupsPage : ScrollViewer
     public GroupsPage(Shell owner)
     {
         shell = owner; VerticalScrollBarVisibility = ScrollBarVisibility.Auto; Content = page;
-        Loaded += async (_, _) => { if (work == null) await Do(async () => await cloud.Refresh()); };
+        Loaded += async (_, _) => { if (work == null) await Do(async () => await cloud.BringOldLogin()); };
     }
 
     async Task Do(Func<Task> action, bool redraw = true)
@@ -45,8 +45,7 @@ public sealed class GroupsPage : ScrollViewer
 
     void Draw()
     {
-        if (cloud.User == null) { LoginView(); return; }
-        Head("Groups", $"Share event photos privately. Logged in as {cloud.User}.");
+        Head("Groups", "Share event photos privately. No account or password: the invite link and QR do the work.");
         var name = Shell.Input(220, "Group name"); var me = Shell.Input(180, "Your name");
         var days = Ui.Combo(1, "7 days", "30 days", "90 days"); var approve = new CheckBox { Content = "I approve each new member", IsChecked = true, Foreground = Ui.Res("Ink"), Margin = new Thickness(0, 10, 0, 0) };
         var make = Ui.Row(name, me, days, Ui.Button("Create group", () => _ = Do(async () => await cloud.Create(name.Text == "Group name" ? "" : name.Text, me.Text == "Your name" ? "" : me.Text, new[] { 7, 30, 90 }[days.SelectedIndex], approve.IsChecked == true)), true));
@@ -59,17 +58,9 @@ public sealed class GroupsPage : ScrollViewer
             row.Children.Add(new StackPanel { Children = { Ui.Text((string)g["name"], 16, true), Ui.Text(admin ? "Admin" : "Member", 12, mute: true) } });
             page.Children.Add(Ui.Card(row, 16));
         }
-        page.Children.Add(Ui.Row(Ui.Button("Refresh", () => _ = Do(async () => await cloud.Refresh())), Ui.Button("Log out", () => { cloud.Logout(); Draw(); })));
-    }
-
-    void LoginView()
-    {
-        Head("Groups", "Log in with the same user name and password as the phone app.");
-        var user = Shell.Input(280, "");
-        var pass = new PasswordBox { Width = 280, Padding = new Thickness(10, 9, 10, 9), Background = Ui.Res("Card"), Foreground = Ui.Res("Ink"), CaretBrush = Ui.Res("Ink"), BorderThickness = new Thickness(0) };
-        user.Margin = new Thickness(0, 4, 0, 12); user.HorizontalAlignment = pass.HorizontalAlignment = HorizontalAlignment.Left; pass.Margin = new Thickness(0, 4, 0, 16);
-        var buttons = Ui.Row(Ui.Button("Log in", () => _ = Do(async () => await cloud.Login(user.Text, pass.Password)), true), Ui.Button("Create a new account", () => _ = Do(async () => await cloud.Signup(user.Text, pass.Password))));
-        page.Children.Add(Ui.Card(new StackPanel { Children = { Ui.Text("User name"), user, Ui.Text("Password"), pass, buttons, Ui.Text("No email or phone number is asked, so a forgotten password cannot be reset.", 12, mute: true) } }));
+        var link = Shell.Input(520, "Paste an admin link from your phone");
+        var add = Ui.Row(link, Ui.Button("Add group", () => _ = Do(() => { cloud.AddByLink(link.Text); return Task.CompletedTask; })));
+        page.Children.Add(Ui.Card(new StackPanel { Children = { Ui.Text("A group made on your phone", 15, true), Ui.Text("On the phone: open the group, ⋮, \"Use on another phone or laptop\".", 12.5, mute: true), new Border { Height = 10 }, add } }, 16));
     }
 
     static BitmapImage Picture(byte[] data) { var i = new BitmapImage(); i.BeginInit(); i.StreamSource = new MemoryStream(data); i.CacheOption = BitmapCacheOption.OnLoad; i.EndInit(); i.Freeze(); return i; }
@@ -91,7 +82,8 @@ public sealed class GroupsPage : ScrollViewer
             Ui.Button("Upload photos or videos", () => { var f = new OpenFileDialog { Multiselect = true, Filter = "Photos and videos|*.jpg;*.jpeg;*.png;*.webp;*.bmp;*.mp4;*.mov;*.m4v;*.3gp;*.webm;*.mkv" }; if (f.ShowDialog(shell) == true) _ = Upload(g, f.FileNames.ToList()); }, true),
             Ui.Button("Upload chosen person's photos", () => { var list = shell.Library.ShownPaths(); if (list.Count == 0) status.Text = "Sort a folder in Library and choose a person first."; else _ = Upload(g, list); }),
             Ui.Button("Download all", () => { var f = new OpenFolderDialog { Title = "Save the group's photos in" }; if (f.ShowDialog(shell) == true) _ = Transfer(async (p, t) => { var (dest, message) = await cloud.Download(g, f.FolderName, p, t); Process.Start(new ProcessStartInfo(dest) { UseShellExecute = true }); return message; }); }),
-            Ui.Button("Stop", () => work?.Cancel()));
+            Ui.Button("Stop", () => work?.Cancel()),
+            Ui.Button("Copy admin link", () => { Clipboard.SetText(Cloud.AdminLink(g)); status.Text = "Admin link copied. Use it only on your own devices: whoever has it controls the group."; }));
         actions.Margin = new Thickness(0, 0, 0, 16); page.Children.Add(actions);
         if (!admin) return;
         var members = info["members"]?.AsArray() ?? new JsonArray();

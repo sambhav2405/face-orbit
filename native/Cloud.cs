@@ -19,19 +19,46 @@ public sealed class Cloud
     const int Part = 8 * 1024 * 1024;
     public static readonly string[] Videos = { ".mp4", ".mov", ".m4v", ".3gp", ".webm", ".mkv" };
     static readonly HttpClient Web = new() { Timeout = TimeSpan.FromMinutes(5) };
-    public string User { get; private set; }
-    string auth; byte[] vault;
     public JsonArray Groups { get; private set; } = new();
-    static string AccountFile => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FaceOrbit", "account.dat");
+    static string Data(string file) => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FaceOrbit", file);
 
+    // No sign-in: the groups this laptop knows are kept here, locked to this Windows account.
     public Cloud()
     {
-        try
-        {
-            var o = JsonNode.Parse(ProtectedData.Unprotect(File.ReadAllBytes(AccountFile), null, DataProtectionScope.CurrentUser));
-            User = (string)o["user"]; auth = (string)o["auth"]; vault = Convert.FromBase64String((string)o["vault"]);
-        }
-        catch { User = null; }
+        try { Groups = JsonNode.Parse(ProtectedData.Unprotect(File.ReadAllBytes(Data("groups.dat")), null, DataProtectionScope.CurrentUser)).AsArray(); }
+        catch { Groups = new(); }
+    }
+    void Keep()
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(Data("groups.dat")));
+        File.WriteAllBytes(Data("groups.dat"), ProtectedData.Protect(Encoding.UTF8.GetBytes(Groups.ToJsonString()), null, DataProtectionScope.CurrentUser));
+    }
+    void Put(JsonNode group)
+    {
+        for (int i = Groups.Count - 1; i >= 0; i--) if ((string)Groups[i]["groupId"] == (string)group["groupId"]) Groups.RemoveAt(i);
+        Groups.Add(group); Keep();
+    }
+    void Forget(string id) { for (int i = Groups.Count - 1; i >= 0; i--) if ((string)Groups[i]["groupId"] == id) Groups.RemoveAt(i); Keep(); }
+
+    /// <summary>Groups saved by the earlier app's login come over once.</summary>
+    public async Task BringOldLogin()
+    {
+        if (File.Exists(Data("groups.dat")) || !File.Exists(Data("account.dat"))) return;
+        var o = JsonNode.Parse(ProtectedData.Unprotect(File.ReadAllBytes(Data("account.dat")), null, DataProtectionScope.CurrentUser));
+        var r = await Call(HttpMethod.Post, "/v1/account/login", new { user = (string)o["user"], auth = (string)o["auth"] });
+        if (r["vault"] is JsonNode n && ((string)n)?.Length > 0)
+            foreach (var g in JsonNode.Parse(Unseal(Convert.FromBase64String((string)o["vault"]), Convert.FromBase64String((string)n), "vault")).AsArray()) Put(g.DeepClone());
+        Keep();
+    }
+
+    const string AdminPrefix = "faceorbit-admin:";
+    public static string AdminLink(JsonNode g) => AdminPrefix + B64u(Encoding.UTF8.GetBytes(new JsonArray(g.DeepClone()).ToJsonString()));
+    public void AddByLink(string link)
+    {
+        link = link.Trim();
+        if (!link.StartsWith(AdminPrefix)) throw new CloudError("Paste the admin link: on the phone, open the group, then ⋮, then \"Use on another phone or laptop\".");
+        try { Put(JsonNode.Parse(FromB64u(link[AdminPrefix.Length..]))[0].DeepClone()); }
+        catch { throw new CloudError("This link is not complete. Copy it again."); }
     }
 
     static string B64u(byte[] b) => Convert.ToBase64String(b).Replace('+', '-').Replace('/', '_').TrimEnd('=');
@@ -71,51 +98,11 @@ public sealed class Cloud
     static async Task<JsonNode> Call(HttpMethod method, string path, object body = null, string token = null) =>
         JsonNode.Parse(await Send(method, path, body == null ? null : JsonSerializer.SerializeToUtf8Bytes(body), token));
 
-    Dictionary<string, object> Who(params (string, object)[] more)
-    {
-        var d = new Dictionary<string, object> { ["user"] = User, ["auth"] = auth };
-        foreach (var (k, v) in more) d[k] = v;
-        return d;
-    }
-
-    public async Task Login(string user, string password)
-    {
-        user = user.Trim().ToLowerInvariant();
-        var raw = Rfc2898DeriveBytes.Pbkdf2(Encoding.UTF8.GetBytes(password), Encoding.UTF8.GetBytes("faceorbit:" + user), 210_000, HashAlgorithmName.SHA256, 64);
-        var a = B64u(raw[..32]); var v = raw[32..];
-        var r = await Call(HttpMethod.Post, "/v1/account/login", new { user, auth = a });
-        var groups = r["vault"] is JsonNode n && ((string)n)?.Length > 0 ? JsonNode.Parse(Unseal(v, Convert.FromBase64String((string)n), "vault")).AsArray() : new JsonArray();
-        User = user; auth = a; vault = v; Groups = groups;
-        Directory.CreateDirectory(Path.GetDirectoryName(AccountFile));
-        File.WriteAllBytes(AccountFile, ProtectedData.Protect(JsonSerializer.SerializeToUtf8Bytes(new { user, auth = a, vault = Convert.ToBase64String(v) }), null, DataProtectionScope.CurrentUser));
-    }
-    public async Task Signup(string user, string password)
-    {
-        user = user.Trim();
-        if (!Regex.IsMatch(user, @"^[A-Za-z0-9_.]{4,24}$")) throw new CloudError("User name: 4 to 24 letters or numbers, no spaces");
-        if (password.Length < 8) throw new CloudError("Password needs at least 8 characters");
-        var raw = Rfc2898DeriveBytes.Pbkdf2(Encoding.UTF8.GetBytes(password), Encoding.UTF8.GetBytes("faceorbit:" + user.ToLowerInvariant()), 210_000, HashAlgorithmName.SHA256, 64);
-        await Call(HttpMethod.Post, "/v1/account/new", new { user = user.ToLowerInvariant(), auth = B64u(raw[..32]) });
-        await Login(user, password);
-    }
-    public void Logout() { User = null; auth = null; vault = null; Groups = new(); try { File.Delete(AccountFile); } catch { } }
-
-    public async Task Refresh()
-    {
-        if (User == null) return;
-        var r = await Call(HttpMethod.Post, "/v1/account/login", Who());
-        Groups = r["vault"] is JsonNode n && ((string)n)?.Length > 0 ? JsonNode.Parse(Unseal(vault, Convert.FromBase64String((string)n), "vault")).AsArray() : new JsonArray();
-    }
-    Task SaveGroups() => Call(HttpMethod.Post, "/v1/account/vault", Who(("vault", Convert.ToBase64String(Seal(vault, Encoding.UTF8.GetBytes(Groups.ToJsonString()), "vault")))));
-
     public async Task Create(string name, string admin, int days, bool approval)
     {
-        if (User == null) throw new CloudError("Log in first");
         if (name.Trim().Length == 0 || admin.Trim().Length == 0) throw new CloudError("Write a group name and your name");
-        var r = await Call(HttpMethod.Post, "/v1/groups", Who(("name", name.Trim()), ("adminName", admin.Trim()), ("shareAll", true), ("approval", approval), ("uploadByAll", false), ("allowDownload", true), ("days", days)));
-        await Refresh();                                     // do not lose groups made meanwhile on the phone
-        Groups.Add(new JsonObject { ["groupId"] = (string)r["groupId"], ["name"] = name.Trim(), ["memberId"] = (string)r["memberId"], ["token"] = (string)r["token"], ["key"] = B64u(RandomNumberGenerator.GetBytes(16)), ["admin"] = true });
-        await SaveGroups();
+        var r = await Call(HttpMethod.Post, "/v1/groups", new { name = name.Trim(), adminName = admin.Trim(), shareAll = true, approval, uploadByAll = false, allowDownload = true, days });
+        Put(new JsonObject { ["groupId"] = (string)r["groupId"], ["name"] = name.Trim(), ["memberId"] = (string)r["memberId"], ["token"] = (string)r["token"], ["key"] = B64u(RandomNumberGenerator.GetBytes(16)), ["admin"] = true });
     }
 
     static string Token(JsonNode g) => (string)g["token"];
@@ -136,9 +123,7 @@ public sealed class Cloud
     {
         var id = (string)g["groupId"];
         while ((bool?)(await Call(HttpMethod.Delete, "/v1/group", token: Token(g)))["more"] == true) { }
-        await Refresh();
-        for (int i = Groups.Count - 1; i >= 0; i--) if ((string)Groups[i]["groupId"] == id) Groups.RemoveAt(i);
-        await SaveGroups();
+        Forget(id);
     }
 
     /// <summary>The small face pictures a person sent when asking to join (only the group key opens them).</summary>
