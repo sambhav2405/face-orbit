@@ -50,7 +50,7 @@ import textsearch
 import phoneweb
 import base64
 
-VERSION = "1.12.0"
+VERSION = "2.0.1"
 EXTS = (".jpg", ".jpeg", ".png", ".webp", ".bmp", ".jfif")
 TOKEN = secrets.token_urlsafe(24)
 THUMBS = os.path.join(DATA, "thumbs")
