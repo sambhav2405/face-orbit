@@ -2,48 +2,41 @@ using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Threading;
+using MediaDevices;
 using Microsoft.Win32;
 using Path = System.IO.Path;
 
 namespace FaceOrbit;
 
-/// <summary>Copy photos from a phone on a USB cable (File transfer mode, no debugging). Photos are only copied.</summary>
+/// <summary>Copy photos from a phone on a USB cable (File transfer mode, no debugging). Read through Windows' own
+/// portable-device interface; each folder's photos are copied as soon as they are listed. Photos are only copied.</summary>
 public sealed class PhonePage : ScrollViewer
 {
-    record Found(object Item, string Folder, string Name, long Size);
     readonly Shell shell;
-    readonly Dispatcher phone;                     // Windows' shell objects must stay on one thread of their own
     readonly ComboBox device = new() { MinWidth = 260, Margin = new Thickness(0, 0, 8, 0) };
     readonly ComboBox period = Ui.Combo(0, "Any time", "Last 30 days", "This year", "Last year", "Choose dates");
+    readonly ComboBox where = Ui.Combo(0, "Whole phone", "Camera photos only");
     readonly DatePicker from = new() { Width = 130, Margin = new Thickness(0, 0, 6, 0), Visibility = Visibility.Collapsed }, to = new() { Width = 130, Visibility = Visibility.Collapsed };
     readonly TextBlock status = Ui.Text("Plug in your phone, unlock it and choose File transfer.", mute: true), dest = Ui.Text("", mute: true);
-    readonly ProgressBar bar = new() { Height = 8, Maximum = 1, Background = Ui.Res("Line"), Foreground = Ui.Res("Amber"), BorderThickness = new Thickness(0), Margin = new Thickness(0, 14, 0, 10) };
-    readonly Button find, copy, stop, sort;
-    readonly List<(string Name, string Path)> devices = new();
-    List<Found> found = new();
+    readonly ProgressBar bar = new() { Height = 8, Background = Ui.Res("Line"), Foreground = Ui.Res("Amber"), BorderThickness = new Thickness(0), Margin = new Thickness(0, 14, 0, 10) };
+    readonly Button copy, stop, sort;
     string target = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "Phone photos");
-    volatile bool cancel;
-    bool busy, looking;
+    CancellationTokenSource work;
 
     public PhonePage(Shell owner)
     {
         shell = owner;
-        var ready = new ManualResetEventSlim(); Dispatcher d = null;
-        var t = new Thread(() => { d = Dispatcher.CurrentDispatcher; ready.Set(); Dispatcher.Run(); }) { IsBackground = true };
-        t.SetApartmentState(ApartmentState.STA); t.Start(); ready.Wait(); phone = d;
         VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
-
-        find = Ui.Button("Find photos", () => _ = Find(), true);
-        copy = Ui.Button("Copy to laptop", () => _ = CopyAll(), true); copy.IsEnabled = false;
-        stop = Ui.Button("Stop", () => cancel = true); stop.IsEnabled = false;
-        sort = Ui.Button("Sort these photos", () => { shell.Go(0); shell.Library.Open(target); _ = shell.Library.SortAsync(); }); sort.IsEnabled = false;
+        copy = Ui.Button("Copy photos", () => _ = Copy(), true);
+        stop = Ui.Button("Stop", () => work?.Cancel()); stop.IsEnabled = false;
+        sort = Ui.Button("Sort these photos", () => { shell.Go(0); shell.Library.Open(target); _ = shell.Library.SortAsync(); });
+        sort.IsEnabled = Directory.Exists(target);
         period.SelectionChanged += (_, _) => from.Visibility = to.Visibility = period.SelectedIndex == 4 ? Visibility.Visible : Visibility.Collapsed;
+        where.MinWidth = 190;
 
         var page = new StackPanel { Margin = new Thickness(32, 26, 32, 26), MaxWidth = 980 };
         page.Children.Add(Ui.Text("Copy photos from your phone", 26, true));
         var lead = Ui.Text("No USB debugging. Nothing on the phone is changed or deleted.", mute: true); lead.Margin = new Thickness(0, 4, 0, 18); page.Children.Add(lead);
-
         var steps = new System.Windows.Controls.Primitives.UniformGrid { Columns = 4, Margin = new Thickness(-6, 0, -6, 10) };
         string[] how = { "Plug in the USB cable", "Unlock the phone", "Tap the USB notice and choose File transfer", "Allow access if it asks" };
         for (int i = 0; i < 4; i++)
@@ -52,44 +45,31 @@ public sealed class PhonePage : ScrollViewer
             card.Margin = new Thickness(6); card.MinHeight = 108; steps.Children.Add(card);
         }
         page.Children.Add(steps);
-
         var pick = new WrapPanel();
-        foreach (FrameworkElement e in new FrameworkElement[] { device, Ui.Button("Refresh", () => _ = Refresh()), period, from, to }) { e.VerticalAlignment = VerticalAlignment.Center; pick.Children.Add(e); }
-        var change = Ui.Button("Change folder", () => { var f = new OpenFolderDialog { Title = "Save the photos in" }; if (f.ShowDialog(shell) == true) { target = f.FolderName; dest.Text = target; } });
+        foreach (FrameworkElement e in new FrameworkElement[] { device, Ui.Button("Refresh", () => _ = Refresh()), where, period, from, to }) { e.VerticalAlignment = VerticalAlignment.Center; e.Margin = new Thickness(0, 0, 8, 6); pick.Children.Add(e); }
+        var change = Ui.Button("Change folder", () => { var f = new OpenFolderDialog { Title = "Save the photos in" }; if (f.ShowDialog(shell) == true) { target = f.FolderName; dest.Text = target; sort.IsEnabled = true; } });
         dest.Text = target;
-        var actions = Ui.Row(find, copy, stop, sort); actions.Margin = new Thickness(0, 18, 0, 0);
+        var actions = Ui.Row(copy, stop, sort); actions.Margin = new Thickness(0, 18, 0, 0);
         var saveRow = Ui.Row(change, dest); saveRow.Margin = new Thickness(0, 12, 0, 0);
         page.Children.Add(Ui.Card(new StackPanel { Children = { pick, saveRow, actions, bar, status } }));
         Content = page;
-        Loaded += (_, _) => _ = Refresh();
+        Loaded += (_, _) => { if (work == null) _ = Refresh(); };
     }
 
-    static dynamic NewShell() => Activator.CreateInstance(Type.GetTypeFromProgID("Shell.Application"));
+    public static List<string> Phones() => MediaDevice.GetDevices().Select(d => { using (d) { return string.IsNullOrEmpty(d.FriendlyName) ? d.Description : d.FriendlyName; } }).ToList();
 
     async Task Refresh()
     {
-        if (busy || looking) return;
-        looking = true;
         try
         {
-            var list = await phone.InvokeAsync(() =>
-            {
-                var result = new List<(string, string)>();
-                foreach (dynamic i in NewShell().NameSpace(17).Items())
-                {
-                    string path = i.Path;
-                    if (!(bool)i.IsFileSystem && (path.Contains("usb#") || path.Contains(@"\\?\"))) result.Add(((string)i.Name, path));
-                }
-                return result;
-            });
-            devices.Clear(); devices.AddRange(list); device.Items.Clear();
-            foreach (var d in devices) device.Items.Add(d.Name);
-            if (devices.Count == 0) { device.Items.Add("No phone connected"); status.Text = "No phone found. Plug it in, unlock it and choose File transfer, then press Refresh."; }
-            else status.Text = $"{devices[0].Name} is connected.";
+            var names = await Task.Run(Phones);
+            device.Items.Clear();
+            foreach (var n in names) device.Items.Add(n);
+            if (names.Count == 0) { device.Items.Add("No phone connected"); status.Text = "No phone found. Plug it in, unlock it and choose File transfer, then press Refresh."; }
+            else status.Text = $"{names[0]} is connected. Press Copy photos: they start arriving in a few seconds.";
             device.SelectedIndex = 0;
         }
         catch (Exception ex) { status.Text = "Could not look for a phone: " + ex.Message; }
-        finally { looking = false; }
     }
 
     (DateTime?, DateTime?) Range()
@@ -99,94 +79,91 @@ public sealed class PhonePage : ScrollViewer
     }
 
     static readonly string[] Types = { ".jpg", ".jpeg", ".png", ".webp", ".heic", ".jfif" };
-    static readonly string[] Roots = { "DCIM", "Pictures", "Download", "WhatsApp", "Telegram", "Screenshots" };
+    public sealed class Tally { public int Folders, Found, Copied, Skipped, Failed; public string At = "", Error = ""; }
 
-    void Walk(dynamic folder, string rel, DateTime? a, DateTime? b, List<Found> into)
+    /// <summary>Some phones send an empty date (year 1), which Windows cannot store.</summary>
+    static DateTime? Taken(MediaFileInfo f)
     {
-        foreach (dynamic it in folder.Items())
-        {
-            if (cancel) return;
-            string name = it.Name;
-            if ((bool)it.IsFolder)
-            {
-                if (name.StartsWith(".")) continue;
-                var where = Path.Combine(rel, name); int so = into.Count;
-                Dispatcher.BeginInvoke(() => status.Text = $"Looking in {where}…  {so} photos so far");
-                Walk(it.GetFolder, where, a, b, into); continue;
-            }
-            // many phones leave the ".jpg" out of the shown name; the file name property always has it
-            if (Path.GetExtension(name).Length is 0 or > 5) { try { name = (it.ExtendedProperty("System.FileName") as string) ?? name; } catch { } }
-            if (!Types.Contains(Path.GetExtension(name).ToLowerInvariant())) continue;
-            if (a != null || b != null)
-            {
-                object taken = null;
-                try { taken = it.ExtendedProperty("System.Photo.DateTaken"); } catch { }
-                var day = taken is DateTime dt && dt.Year > 1990 ? dt.Date : ((DateTime)it.ModifyDate).Date;
-                if ((a != null && day < a) || (b != null && day > b)) continue;
-            }
-            into.Add(new Found((object)it, rel, name, (long)it.Size));
-            if (into.Count % 10 == 0) Dispatcher.BeginInvoke(() => status.Text = $"Looking… {into.Count} photos so far");
-        }
+        foreach (var read in new Func<DateTime?>[] { () => f.DateAuthored, () => f.LastWriteTime, () => f.CreationTime })
+            try { if (read() is { Year: > 1980 and < 2100 } d) return d; } catch { }
+        return null;
     }
 
-    async Task Find()
+    /// <summary>Camera folder first, so the most wanted photos arrive first. Runs off the screen thread.</summary>
+    public static void Pull(int phone, bool cameraOnly, DateTime? a, DateTime? b, string target, Tally t, Action changed, CancellationToken stop, int limit = int.MaxValue)
     {
-        if (busy || devices.Count == 0 || device.SelectedIndex < 0) { status.Text = "Connect a phone first, then press Refresh."; return; }
-        var path = devices[Math.Min(device.SelectedIndex, devices.Count - 1)].Path;
-        var (a, b) = Range();
-        Busy(true); status.Text = "Looking for photos on the phone. This can take a minute…";
+        var all = MediaDevice.GetDevices().ToList();
+        using var d = all[Math.Clamp(phone, 0, all.Count - 1)];
+        d.Connect(MediaDeviceAccess.GenericRead, MediaDeviceShare.Default, false);
         try
         {
-            found = await phone.InvokeAsync(() =>
-            {
-                var list = new List<Found>();
-                foreach (dynamic i in NewShell().NameSpace(17).Items())
-                    if ((string)i.Path == path)
-                        foreach (dynamic storage in i.GetFolder.Items())
-                            if ((bool)storage.IsFolder)
-                                foreach (dynamic f in storage.GetFolder.Items())
-                                    if ((bool)f.IsFolder && Roots.Contains((string)f.Name)) Walk(f.GetFolder, (string)f.Name, a, b, list);
-                return list;
-            });
-            status.Text = found.Count == 0 ? "No photos found for these dates." : $"{found.Count} photos found ({found.Sum(f => f.Size) / 1e6:0} MB). Press Copy to laptop.";
-        }
-        catch (Exception ex) { status.Text = "Could not read the phone: " + ex.Message; }
-        Busy(false);
-    }
-
-    async Task CopyAll()
-    {
-        if (busy || found.Count == 0) return;
-        Busy(true);
-        var list = found; int copied = 0, skipped = 0, failed = 0;
-        for (int n = 0; n < list.Count && !cancel; n++)
-        {
-            var f = list[n];
-            var dir = Path.Combine(target, f.Folder); var file = Path.Combine(dir, f.Name);
-            try
-            {
-                Directory.CreateDirectory(dir);
-                if (File.Exists(file) && new FileInfo(file).Length == f.Size) skipped++;
-                else
+            var queue = new LinkedList<MediaDirectoryInfo>();
+            foreach (var storage in d.GetRootDirectory().EnumerateDirectories())
+                foreach (var top in storage.EnumerateDirectories())
                 {
-                    await phone.InvokeAsync(() => { dynamic d = NewShell().NameSpace(dir); d.CopyHere((dynamic)f.Item, 0x414); });
-                    var started = Stopwatch.StartNew();
-                    while (!(File.Exists(file) && new FileInfo(file).Length >= f.Size) && started.Elapsed.TotalSeconds < 30 + f.Size / 250000.0 && !cancel) await Task.Delay(100);
-                    if (File.Exists(file) && new FileInfo(file).Length >= f.Size) copied++; else failed++;
+                    if (top.Name.Equals("DCIM", StringComparison.OrdinalIgnoreCase)) queue.AddFirst(top);
+                    else if (!cameraOnly) queue.AddLast(top);
                 }
+            while (queue.Count > 0 && !stop.IsCancellationRequested && t.Found < limit)
+            {
+                var folder = queue.First.Value; queue.RemoveFirst();
+                var relative = folder.FullName.Trim('\\');
+                relative = relative.Contains('\\') ? relative[(relative.IndexOf('\\') + 1)..] : relative;     // without the storage's name
+                t.At = relative; t.Folders++; changed();
+                try
+                {
+                    foreach (var sub in folder.EnumerateDirectories())
+                        // skipped: hidden folders and apps' private data (Android/media, where WhatsApp keeps photos, stays)
+                        if (!sub.Name.StartsWith('.') && !(folder.Name.Equals("Android", StringComparison.OrdinalIgnoreCase) && sub.Name is "data" or "obb")) queue.AddFirst(sub);
+                    foreach (var file in folder.EnumerateFiles())
+                    {
+                        if (stop.IsCancellationRequested || t.Found >= limit) break;
+                        if (!Types.Contains(Path.GetExtension(file.Name).ToLowerInvariant())) continue;
+                        if (a != null || b != null)
+                        {
+                            var day = Taken(file)?.Date;
+                            if (day == null || (a != null && day < a) || (b != null && day > b)) continue;
+                        }
+                        t.Found++;
+                        try
+                        {
+                            var dir = Path.Combine(target, relative); Directory.CreateDirectory(dir);
+                            var to_ = Path.Combine(dir, string.Join("_", file.Name.Split(Path.GetInvalidFileNameChars())));
+                            if (File.Exists(to_) && new FileInfo(to_).Length == (long)file.Length) t.Skipped++;
+                            else
+                            {
+                                var part = to_ + ".part";
+                                using (var output = File.Create(part)) d.DownloadFile(file.FullName, output);
+                                File.Move(part, to_, true);
+                                var when = Taken(file); if (when != null) File.SetLastWriteTime(to_, when.Value);
+                                t.Copied++;
+                            }
+                        }
+                        catch (Exception e) { t.Failed++; if (t.Error == "") t.Error = e.GetType().Name + ": " + e.Message.Replace(file.FullName, "<file>").Replace(file.Name, "<file>"); }
+                        changed();
+                    }
+                }
+                catch { /* a folder the phone will not open is skipped */ }
             }
-            catch { failed++; }
-            bar.Value = (n + 1.0) / list.Count;
-            status.Text = $"{n + 1} of {list.Count}  ·  {copied} copied, {skipped} already there" + (failed > 0 ? $", {failed} failed" : "");
         }
-        status.Text = (cancel ? "Stopped. " : "Done. ") + status.Text;
-        Busy(false);
-        sort.IsEnabled = copied + skipped > 0;
+        finally { d.Disconnect(); }
     }
 
-    void Busy(bool yes)
+    async Task Copy()
     {
-        busy = yes; if (yes) cancel = false;
-        find.IsEnabled = !yes; stop.IsEnabled = yes; copy.IsEnabled = !yes && found.Count > 0;
+        if (work != null) return;
+        if (device.Items.Count == 0 || (string)device.SelectedItem == "No phone connected") { status.Text = "Connect a phone first, then press Refresh."; return; }
+        work = new CancellationTokenSource(); copy.IsEnabled = false; stop.IsEnabled = true; bar.IsIndeterminate = true;
+        var (a, b) = Range(); var tally = new Tally(); var token = work.Token; var phone = device.SelectedIndex; var camera = where.SelectedIndex == 1; var into = target;
+        var watch = Stopwatch.StartNew(); long drawn = 0;
+        void Show_() => status.Text = $"{tally.Copied} copied" + (tally.Skipped > 0 ? $", {tally.Skipped} already there" : "") + (tally.Failed > 0 ? $", {tally.Failed} failed" : "")
+            + $"  ·  {(tally.Copied / Math.Max(1.0, watch.Elapsed.TotalSeconds)):0.0} per second  ·  in {tally.At}";
+        try
+        {
+            await Task.Run(() => Pull(phone, camera, a, b, into, tally, () => { if (watch.ElapsedMilliseconds - drawn > 200) { drawn = watch.ElapsedMilliseconds; Dispatcher.BeginInvoke(() => { Show_(); sort.IsEnabled = tally.Copied + tally.Skipped > 0; }); } }, token));
+            Show_(); status.Text = (token.IsCancellationRequested ? "Stopped. " : "Done. ") + status.Text;
+        }
+        catch (Exception ex) { status.Text = "Could not read the phone: " + ex.Message + "  Unlock it, choose File transfer and try again."; }
+        work.Dispose(); work = null; copy.IsEnabled = true; stop.IsEnabled = false; bar.IsIndeterminate = false; sort.IsEnabled = Directory.Exists(into);
     }
 }

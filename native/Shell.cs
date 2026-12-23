@@ -54,6 +54,20 @@ public sealed class Shell : Window
     async Task FromCommandLine()
     {
         var args = Environment.GetCommandLineArgs().Skip(1).ToList();
+        int probe = args.IndexOf("--phonetest");
+        if (probe >= 0)
+        {
+            var tmp = Directory.CreateTempSubdirectory("fo-phone").FullName; var tally = new PhonePage.Tally(); var clock = System.Diagnostics.Stopwatch.StartNew(); var first = -1.0;
+            string result;
+            try
+            {
+                await Task.Run(() => PhonePage.Pull(0, true, null, null, tmp, tally, () => { if (first < 0 && tally.Copied > 0) first = clock.Elapsed.TotalSeconds; }, default, 40));
+                result = $"found {tally.Found} copied {tally.Copied} failed {tally.Failed} folders {tally.Folders} first {first:0.0}s total {clock.Elapsed.TotalSeconds:0.0}s {tally.Error}";
+            }
+            catch (Exception e) { result = "error " + e.Message; }
+            File.WriteAllText(args[probe + 1], result);
+            Directory.Delete(tmp, true); Close(); return;
+        }
         var folder = args.FirstOrDefault(Directory.Exists);
         if (folder != null) Library.Open(folder);
         if (folder != null && args.Contains("--sort")) await Library.SortAsync();
