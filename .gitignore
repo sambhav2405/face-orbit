@@ -7,3 +7,7 @@ __pycache__/
 *.aab
 *.jks
 keystore.properties
+native/Models/*.onnx
+native/bin/
+native/obj/
+native/app/
