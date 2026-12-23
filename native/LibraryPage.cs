@@ -83,6 +83,7 @@ public sealed class LibraryPage : Grid
         top.Children.Add(settings); top.Children.Add(brand); top.Children.Add(title); title.VerticalAlignment = VerticalAlignment.Center;
         var menu = new ContextMenu();
         void Entry(string label, Action run) { var m = new MenuItem { Header = label, Foreground = Brushes.Black }; m.Click += (_, _) => run(); menu.Items.Add(m); }
+        Entry("Setup guide", () => Guide.Show(owner));
         Entry("Copy photos for WhatsApp", ToClipboard);
         Entry("Make album PDF…", () => _ = Album());
         Entry("Make reel…", () => _ = Reel());
@@ -210,6 +211,9 @@ public sealed class LibraryPage : Grid
             text.Text = label + (ok ? "  ✓" : ""); text.Foreground = i <= at ? Ui.Res("Ink") : Ui.Res("Mute");
         }
     }
+    /// <summary>The people of the sorted folder, biggest first (Year rewind filters by them).</summary>
+    public IReadOnlyList<Person> People => library.People;
+
     void Enable() { bool some = library.People.Count > 0 && sorting == null; everyone.IsEnabled = wifi.IsEnabled = me.IsEnabled = find.IsEnabled = some; }
 
     // ---------------------------------------------------------------- folder and sorting
@@ -445,7 +449,7 @@ public sealed class LibraryPage : Grid
 
     static string Safe(string n) => string.Join("_", n.Split(Path.GetInvalidFileNameChars())).Trim(' ', '.');
 
-    static void Copy(IEnumerable<Shot> shots, string target)
+    internal static void Copy(IEnumerable<Shot> shots, string target)
     {
         Directory.CreateDirectory(target);
         foreach (var s in shots)

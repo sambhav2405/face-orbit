@@ -39,7 +39,12 @@ public sealed class Library
             if (f.Metadata is BitmapMetadata m && DateTime.TryParse(m.DateTaken, out var d)) return d;
         }
         catch { }
-        return File.GetLastWriteTime(path);
+        // WhatsApp and many cameras drop the date from the photo but keep it in the name (IMG-20250312-WA0001)
+        var name = System.Text.RegularExpressions.Regex.Match(System.IO.Path.GetFileName(path), @"(?<!\d)(20\d\d)[-_]?(0[1-9]|1[0-2])[-_]?(0[1-9]|[12]\d|3[01])(?!\d)");
+        var saved = File.GetLastWriteTime(path);
+        if (name.Success && DateTime.TryParseExact(name.Groups[1].Value + name.Groups[2].Value + name.Groups[3].Value, "yyyyMMdd", null, System.Globalization.DateTimeStyles.None, out var named) && named <= DateTime.Now)
+            return named == saved.Date ? saved : named;
+        return saved;
     }
 
     public void Open(string folder)

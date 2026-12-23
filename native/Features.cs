@@ -29,7 +29,7 @@ public static class Features
         }
         catch { return 0; }
     }
-    static ulong? Hash(string path)
+    public static ulong? Hash(string path)
     {
         try { var p = Gray(path, 9, 8); ulong h = 0; for (int y = 0; y < 8; y++) for (int x = 0; x < 8; x++) h = h << 1 | (p[y * 9 + x + 1] > p[y * 9 + x] ? 1UL : 0); return h; }
         catch { return null; }
@@ -166,7 +166,10 @@ public static class Features
                 graph.Add(FormattableString.Invariant($"[{prev}][v{i}]xfade=transition={(i % 2 == 1 ? "fade" : "slideleft")}:duration={fade}:offset={i * (each - fade):0.00}[x{i}]"));
                 prev = $"x{i}";
             }
-            A("-filter_complex", string.Join(";", graph), "-map", $"[{prev}]", "-c:v", "libx264", "-crf", "20", "-pix_fmt", "yuv420p", "-movflags", "+faststart", dest);
+            graph.Add($"[{prev}]scale=out_color_matrix=bt709:out_range=tv,format=yuv420p[out]");
+            A("-filter_complex", string.Join(";", graph), "-map", "[out]", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709");
+            A(Video.Encoder(ff));
+            A("-movflags", "+faststart", dest);
             using var run = Process.Start(start);
             var error = run.StandardError.ReadToEnd(); run.WaitForExit();
             if (run.ExitCode != 0) throw new IOException("Could not make the reel: " + error[^Math.Min(200, error.Length)..]);

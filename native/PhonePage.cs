@@ -2,14 +2,13 @@ using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
-using MediaDevices;
 using Microsoft.Win32;
 using Path = System.IO.Path;
 
 namespace FaceOrbit;
 
 /// <summary>Copy photos from a phone on a USB cable (File transfer mode, no debugging). Read through Windows' own
-/// portable-device interface; each folder's photos are copied as soon as they are listed. Photos are only copied.</summary>
+/// portable-device interface (see Wpd); photos are copied as soon as they are listed. Photos are only copied.</summary>
 public sealed class PhonePage : ScrollViewer
 {
     readonly Shell shell;
@@ -56,7 +55,7 @@ public sealed class PhonePage : ScrollViewer
         Loaded += (_, _) => { if (work == null) _ = Refresh(); };
     }
 
-    public static List<string> Phones() => MediaDevice.GetDevices().Select(d => { using (d) { return string.IsNullOrEmpty(d.FriendlyName) ? d.Description : d.FriendlyName; } }).ToList();
+    public static List<string> Phones() => Wpd.Devices().Select(d => d.Name).ToList();
 
     async Task Refresh()
     {
@@ -79,74 +78,99 @@ public sealed class PhonePage : ScrollViewer
     }
 
     static readonly string[] Types = { ".jpg", ".jpeg", ".png", ".webp", ".heic", ".jfif" };
-    public sealed class Tally { public int Folders, Found, Copied, Skipped, Failed; public string At = "", Error = ""; }
-
-    /// <summary>Some phones send an empty date (year 1), which Windows cannot store.</summary>
-    static DateTime? Taken(MediaFileInfo f)
+    public sealed class Tally
     {
-        foreach (var read in new Func<DateTime?>[] { () => f.DateAuthored, () => f.LastWriteTime, () => f.CreationTime })
-            try { if (read() is { Year: > 1980 and < 2100 } d) return d; } catch { }
-        return null;
+        public int Folders, Found, Copied, Skipped, Failed, Here, HereDone;      // Here: things in the folder being read
+        public long Bytes;
+        public string At = "", Error = "";
     }
 
-    /// <summary>Camera folder first, so the most wanted photos arrive first. Runs off the screen thread.</summary>
+    /// <summary>Camera folder first, so the most wanted photos arrive first; newest first inside a folder. Each batch of
+    /// names is copied as soon as the phone has described it. Runs off the screen thread.</summary>
     public static void Pull(int phone, bool cameraOnly, DateTime? a, DateTime? b, string target, Tally t, Action changed, CancellationToken stop, int limit = int.MaxValue)
     {
-        var all = MediaDevice.GetDevices().ToList();
-        using var d = all[Math.Clamp(phone, 0, all.Count - 1)];
-        d.Connect(MediaDeviceAccess.GenericRead, MediaDeviceShare.Default, false);
-        try
-        {
-            var queue = new LinkedList<MediaDirectoryInfo>();
-            foreach (var storage in d.GetRootDirectory().EnumerateDirectories())
-                foreach (var top in storage.EnumerateDirectories())
-                {
-                    if (top.Name.Equals("DCIM", StringComparison.OrdinalIgnoreCase)) queue.AddFirst(top);
-                    else if (!cameraOnly) queue.AddLast(top);
-                }
-            while (queue.Count > 0 && !stop.IsCancellationRequested && t.Found < limit)
+        var all = Wpd.Devices();
+        if (all.Count == 0) throw new IOException("No phone found.");
+        using var d = new Wpd(all[Math.Clamp(phone, 0, all.Count - 1)].Id);
+        var queue = new LinkedList<(string Id, string Name, string Path)>();
+        foreach (var storage in d.Describe(d.ChildIds(Wpd.Root, stop), stop).Where(i => i.Folder))
+            foreach (var top in d.Describe(d.ChildIds(storage.Id, stop), stop).Where(i => i.Folder && !i.Name.StartsWith('.')))
             {
-                var folder = queue.First.Value; queue.RemoveFirst();
-                var relative = folder.FullName.Trim('\\');
-                relative = relative.Contains('\\') ? relative[(relative.IndexOf('\\') + 1)..] : relative;     // without the storage's name
-                t.At = relative; t.Folders++; changed();
-                try
-                {
-                    foreach (var sub in folder.EnumerateDirectories())
-                        // skipped: hidden folders and apps' private data (Android/media, where WhatsApp keeps photos, stays)
-                        if (!sub.Name.StartsWith('.') && !(folder.Name.Equals("Android", StringComparison.OrdinalIgnoreCase) && sub.Name is "data" or "obb")) queue.AddFirst(sub);
-                    foreach (var file in folder.EnumerateFiles())
-                    {
-                        if (stop.IsCancellationRequested || t.Found >= limit) break;
-                        if (!Types.Contains(Path.GetExtension(file.Name).ToLowerInvariant())) continue;
-                        if (a != null || b != null)
-                        {
-                            var day = Taken(file)?.Date;
-                            if (day == null || (a != null && day < a) || (b != null && day > b)) continue;
-                        }
-                        t.Found++;
-                        try
-                        {
-                            var dir = Path.Combine(target, relative); Directory.CreateDirectory(dir);
-                            var to_ = Path.Combine(dir, string.Join("_", file.Name.Split(Path.GetInvalidFileNameChars())));
-                            if (File.Exists(to_) && new FileInfo(to_).Length == (long)file.Length) t.Skipped++;
-                            else
-                            {
-                                var part = to_ + ".part";
-                                using (var output = File.Create(part)) d.DownloadFile(file.FullName, output);
-                                File.Move(part, to_, true);
-                                var when = Taken(file); if (when != null) File.SetLastWriteTime(to_, when.Value);
-                                t.Copied++;
-                            }
-                        }
-                        catch (Exception e) { t.Failed++; if (t.Error == "") t.Error = e.GetType().Name + ": " + e.Message.Replace(file.FullName, "<file>").Replace(file.Name, "<file>"); }
-                        changed();
-                    }
-                }
-                catch { /* a folder the phone will not open is skipped */ }
+                if (top.Name.Equals("DCIM", StringComparison.OrdinalIgnoreCase)) queue.AddFirst((top.Id, top.Name, Safe(top.Name)));
+                else if (!cameraOnly) queue.AddLast((top.Id, top.Name, Safe(top.Name)));
             }
+        if (queue.Count == 0 && !stop.IsCancellationRequested) throw new IOException("The phone shows no folders.");
+        int failedInARow = 0;
+        while (queue.Count > 0 && !stop.IsCancellationRequested && t.Found < limit)
+        {
+            var folder = queue.First.Value; queue.RemoveFirst();
+            t.At = folder.Path; t.Folders++; t.Here = t.HereDone = 0; changed();
+            var subs = new List<(string Id, string Name, string Path)>();
+            try
+            {
+                var ids = d.ChildIds(folder.Id, stop);
+                ids.Reverse();
+                t.Here = ids.Count; changed();
+                foreach (var item in d.Describe(ids, stop))
+                {
+                    if (stop.IsCancellationRequested || t.Found >= limit) break;
+                    t.HereDone++;
+                    if (item.Folder)
+                    {
+                        // skipped: hidden folders and apps' private data (Android/media, where WhatsApp keeps photos, stays)
+                        if (!item.Name.StartsWith('.') && !(folder.Name.Equals("Android", StringComparison.OrdinalIgnoreCase) && item.Name is "data" or "obb"))
+                            subs.Add((item.Id, item.Name, Path.Combine(folder.Path, Safe(item.Name))));
+                        continue;
+                    }
+                    if (!Types.Contains(Path.GetExtension(item.Name).ToLowerInvariant())) continue;
+                    if (a != null || b != null)
+                    {
+                        var day = item.Taken?.Date;
+                        if (day == null || (a != null && day < a) || (b != null && day > b)) continue;
+                    }
+                    t.Found++;
+                    var part = "";
+                    try
+                    {
+                        var dir = Path.Combine(target, folder.Path); Directory.CreateDirectory(dir);
+                        var to_ = Path.Combine(dir, Safe(item.Name));
+                        if (File.Exists(to_) && new FileInfo(to_).Length == item.Size) t.Skipped++;
+                        else
+                        {
+                            part = to_ + ".part";
+                            using (var output = File.Create(part)) d.Download(item.Id, output, n => { t.Bytes += n; changed(); }, stop);
+                            if (item.Size > 0 && new FileInfo(part).Length != item.Size) throw new IOException("The photo arrived incomplete.");
+                            File.Move(part, to_, true);
+                            if (item.Taken != null) File.SetLastWriteTime(to_, item.Taken.Value);
+                            t.Copied++;
+                        }
+                        failedInARow = 0;
+                    }
+                    catch (Exception e)
+                    {
+                        try { if (part != "") File.Delete(part); } catch (IOException) { }
+                        if (e is OperationCanceledException) { t.Found--; break; }
+                        t.Failed++; failedInARow++;
+                        if (t.Error == "") t.Error = e.GetType().Name + ": " + e.Message.Replace(item.Name, "<file>");
+                        if (failedInARow >= 15) throw new IOException("The phone stopped answering.", e);
+                    }
+                    changed();
+                }
+            }
+            catch (System.Runtime.InteropServices.COMException)
+            {
+                // a folder the phone will not open is skipped, unless the phone itself is gone
+                if (Wpd.Devices().Count == 0) throw new IOException("The phone was disconnected.");
+            }
+            // sub-folders next, "Camera" before the others
+            foreach (var sub in subs.OrderBy(x => x.Name.Equals("Camera", StringComparison.OrdinalIgnoreCase) ? 0 : 1).Reverse()) queue.AddFirst(sub);
         }
-        finally { d.Disconnect(); }
+    }
+
+    static string Safe(string name)
+    {
+        var safe = string.Join("_", name.Split(Path.GetInvalidFileNameChars()));
+        return safe is "" or "." or ".." ? "_" : safe;
     }
 
     async Task Copy()
@@ -156,14 +180,23 @@ public sealed class PhonePage : ScrollViewer
         work = new CancellationTokenSource(); copy.IsEnabled = false; stop.IsEnabled = true; bar.IsIndeterminate = true;
         var (a, b) = Range(); var tally = new Tally(); var token = work.Token; var phone = device.SelectedIndex; var camera = where.SelectedIndex == 1; var into = target;
         var watch = Stopwatch.StartNew(); long drawn = 0;
-        void Show_() => status.Text = $"{tally.Copied} copied" + (tally.Skipped > 0 ? $", {tally.Skipped} already there" : "") + (tally.Failed > 0 ? $", {tally.Failed} failed" : "")
-            + $"  ·  {(tally.Copied / Math.Max(1.0, watch.Elapsed.TotalSeconds)):0.0} per second  ·  in {tally.At}";
+        void Show_()
+        {
+            var text = $"{tally.Copied} copied" + (tally.Skipped > 0 ? $"  ·  {tally.Skipped} already there" : "") + (tally.Failed > 0 ? $"  ·  {tally.Failed} failed" : "")
+                + $"  ·  {tally.Found} photos found so far  ·  {tally.Bytes / 1e6 / Math.Max(1.0, watch.Elapsed.TotalSeconds):0.0} MB per second";
+            if (tally.At != "") text += $"\n{tally.At}" + (tally.Here > 0 ? $": {tally.HereDone} of {tally.Here} items" : ": reading the list…");
+            status.Text = text;
+            bar.IsIndeterminate = tally.Here == 0;
+            bar.Maximum = Math.Max(1, tally.Here); bar.Value = tally.HereDone;
+        }
         try
         {
-            await Task.Run(() => Pull(phone, camera, a, b, into, tally, () => { if (watch.ElapsedMilliseconds - drawn > 200) { drawn = watch.ElapsedMilliseconds; Dispatcher.BeginInvoke(() => { Show_(); sort.IsEnabled = tally.Copied + tally.Skipped > 0; }); } }, token));
-            Show_(); status.Text = (token.IsCancellationRequested ? "Stopped. " : "Done. ") + status.Text;
+            status.Text = "Reading the phone…";
+            await Task.Run(() => Pull(phone, camera, a, b, into, tally, () => { if (watch.ElapsedMilliseconds - drawn > 250) { drawn = watch.ElapsedMilliseconds; Dispatcher.BeginInvoke(() => { if (work == null) return; Show_(); sort.IsEnabled = tally.Copied + tally.Skipped > 0; }); } }, token));
+            status.Text = (token.IsCancellationRequested ? "Stopped. " : "Done. ") + $"{tally.Copied} copied, {tally.Skipped} already there, {tally.Failed} failed, in {watch.Elapsed:h\\:mm\\:ss}.";
         }
-        catch (Exception ex) { status.Text = "Could not read the phone: " + ex.Message + "  Unlock it, choose File transfer and try again."; }
+        catch (Exception ex) { status.Text = $"{tally.Copied} copied. Could not go on reading the phone: {ex.Message}  Unlock it, choose File transfer and press Copy photos again: copied photos are not copied twice."; }
+        if (!token.IsCancellationRequested) bar.Value = bar.Maximum;
         work.Dispose(); work = null; copy.IsEnabled = true; stop.IsEnabled = false; bar.IsIndeterminate = false; sort.IsEnabled = Directory.Exists(into);
     }
 }
